@@ -475,6 +475,28 @@ exit
                 ConfigurationHelper.SetSetting("声道数", "2");
             }
 
+            // 强制使用固定录音格式：
+            // False(默认) = 采集格式跟随每个端点自己的混音格式。蓝牙耳机免提麦克风通常是 16000Hz/单声道，
+            //                       固定成 48000Hz/2声道 会被系统判为不支持的格式，可能引起端点重建、通话双端无声。
+            // True  = 强制使用下面的 音频采样率/声道数（仅在个别声卡需要时才建议打开）。
+            if (ConfigurationHelper.GetSetting("强制使用固定录音格式") == "NULL")
+            {
+                ConfigurationHelper.SetSetting("强制使用固定录音格式", "False");
+            }
+
+            // 蓝牙录音策略：自动 = 先开麦克风，等免提协议切换完成后再重新解析默认播放设备并挂载系统声音采集；
+            // 仅麦克风 = 完全不采集系统声音（老-real 兼容档，遇到仍然无声的用户可用）；双路同时 = 旧版同时启动两路。
+            if (ConfigurationHelper.GetSetting("蓝牙录音策略") == "NULL")
+            {
+                ConfigurationHelper.SetSetting("蓝牙录音策略", "自动");
+            }
+
+            // 蓝牙免提切换等待毫秒：策略=自动 且识别到蓝牙免提场景时，挂载系统声音采集前的等待时间
+            if (ConfigurationHelper.GetSetting("蓝牙端点切换等待毫秒") == "NULL")
+            {
+                ConfigurationHelper.SetSetting("蓝牙端点切换等待毫秒", "1200");
+            }
+
             if (ConfigurationHelper.GetSetting("音频格式") == "NULL")
             {
                 ConfigurationHelper.SetSetting("音频格式", "MP3");

@@ -105,6 +105,7 @@ namespace CallRecording.ViewModels
             _recordingService = new RecordingService(_logms);
             _recordingService.RecordingStarted += OnRecordingStarted;
             _recordingService.RecordingStopped += OnRecordingStopped;
+            _recordingService.RecordingDegraded += OnRecordingDegraded;
 
             Application.Current.Dispatcher.Invoke(() =>
             {
@@ -139,7 +140,43 @@ namespace CallRecording.ViewModels
 
         private void OnHotkeyPressed()
         {
-            Application.Current.Dispatcher.InvokeAsync(() => { _recordingService.ToggleRecording(); });
+            Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                // 启动失败时不进入"录音中"状态，并通过通知告知用户具体原因
+                if (!_recordingService.ToggleRecording(out string error))
+                {
+                    ShowRecordingFailedNotification(error);
+                }
+            });
+        }
+
+        /// <summary>录音启动失败：把具体原因同时写进日志和通知，避免用户只看到"没录上"</summary>
+        private void ShowRecordingFailedNotification(string errorMessage)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(errorMessage)) errorMessage = "未知原因，请查看日志";
+                _logms.LogError($"录音启动失败: {errorMessage}", "录音");
+                NotificationService.ShowNotification("录音启动失败", $"{errorMessage}\n详细信息请查看程序目录 logs 文件夹中的日志");
+            }
+            catch (Exception ex)
+            {
+                _logms.LogWarning($"失败通知发送异常: {ex.Message}", "录音");
+            }
+        }
+
+        /// <summary>录音过程中的降级提示（例如只录到本端声音）</summary>
+        private void OnRecordingDegraded(object? sender, string message)
+        {
+            try
+            {
+                _logms.LogWarning($"录音已降级: {message}", "录音");
+                NotificationService.ShowNotification("录音范围提示", message);
+            }
+            catch (Exception ex)
+            {
+                _logms.LogWarning($"降级通知发送异常: {ex.Message}", "录音");
+            }
         }
 
         private void OnStopRecordingHotkey()
@@ -357,7 +394,11 @@ namespace CallRecording.ViewModels
             {
                 string processName = GetProcessNameFromHwnd(hwnd);
                 string title = GetWindowTitleFromHwnd(hwnd);
-                _recordingService.StartRecording(processName + "_" + title);
+                // 启动失败时不触发 RecordingStarted，并通过通知提示用户具体原因
+                if (!_recordingService.StartRecording(processName + "_" + title, out string error))
+                {
+                    ShowRecordingFailedNotification(error);
+                }
             });
         }
 
