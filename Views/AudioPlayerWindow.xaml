@@ -1,33 +1,111 @@
-﻿<Window x:Class="CallRecording.Views.AudioPlayerWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="音频预览" Height="200" Width="400"
-        WindowStartupLocation="CenterScreen">
-    <Grid Margin="10">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+<Window
+    x:Class="CallRecording.Views.AudioPlayerWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:assist="clr-namespace:CallRecording.Helpers"
+    xmlns:ctrl="clr-namespace:CallRecording.Controls"
+    Title="音频预览"
+    Width="440"
+    Height="176"
+    ResizeMode="CanMinimize"
+    Style="{StaticResource FluentWindowStyle}"
+    WindowStartupLocation="CenterScreen"
+    assist:WindowEffects.RoundedCorners="True">
 
-        <TextBlock Grid.Row="0" Text="{Binding CurrentFileName}"
-                   TextTrimming="CharacterEllipsis" Margin="0,0,0,10" />
+    <DockPanel>
+        <!--
+            原来用 ⏮ ▶  三个 emoji 当按钮图形：emoji 由系统字体决定、跨机器不一致，
+            也吃不到主题色。换成矢量图标后前景统一、禁用态一致。
+            播放/暂停图形靠 IsPlaying 切换，不再读 PlayButtonText 里的字符。
+        -->
+        <ctrl:CaptionBar
+            DockPanel.Dock="Top"
+            ShowMaximize="False"
+            ShowTitle="False" />
 
-        <Slider Grid.Row="1" Value="{Binding Position}"
+        <Grid Margin="20,6,20,18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <TextBlock
+                Grid.Row="0"
+                FontSize="{StaticResource Font.Size.Body}"
+                FontWeight="SemiBold"
+                Foreground="{StaticResource TextPrimaryBrush}"
+                Text="{Binding CurrentFileName}"
+                TextTrimming="CharacterEllipsis" />
+
+            <Slider
+                Grid.Row="1"
+                Margin="0,14,0,0"
+                VerticalAlignment="Center"
                 Maximum="{Binding Duration}"
-                IsMoveToPointEnabled="True"
-                Margin="0,0,0,10" />
+                Value="{Binding Position}" />
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center">
-            <Button Content="⏮" Command="{Binding RewindCommand}"
-                    Width="60" Margin="5,0" />
-            <Button Content="{Binding PlayButtonText}"
-                    Command="{Binding PlayPauseCommand}"
-                    Width="80" Margin="5,0" />
-            <Button Content="⏭" Command="{Binding ForwardCommand}"
-                    Width="60" Margin="5,0" />
-            <TextBlock Text="{Binding TimeDisplay}"
-                       VerticalAlignment="Center" Margin="10,0" />
-        </StackPanel>
-    </Grid>
+            <Grid Grid.Row="2">
+                <StackPanel
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal">
+                    <Button
+                        Width="34"
+                        Height="34"
+                        Margin="0,0,6,0"
+                        Command="{Binding RewindCommand}"
+                        Style="{StaticResource IconButton}"
+                        ToolTip="后退 5 秒">
+                        <ctrl:Icon
+                            Width="16"
+                            Height="16"
+                            Data="{StaticResource Icon.Prev}"
+                            Filled="True" />
+                    </Button>
+
+                    <Button
+                        Width="42"
+                        Height="42"
+                        Command="{Binding PlayPauseCommand}"
+                        Style="{StaticResource AccentButton}"
+                        ToolTip="播放 / 暂停">
+                        <ctrl:Icon Width="17" Height="17" Filled="True">
+                            <ctrl:Icon.Style>
+                                <!-- BasedOn 必须写，否则本地 Style 会顶掉隐式样式里的模板和默认尺寸 -->
+                                <Style BasedOn="{StaticResource {x:Type ctrl:Icon}}" TargetType="ctrl:Icon">
+                                    <Setter Property="Data" Value="{StaticResource Icon.Play}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                            <Setter Property="Data" Value="{StaticResource Icon.Pause}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ctrl:Icon.Style>
+                        </ctrl:Icon>
+                    </Button>
+
+                    <Button
+                        Width="34"
+                        Height="34"
+                        Margin="6,0,0,0"
+                        Command="{Binding ForwardCommand}"
+                        Style="{StaticResource IconButton}"
+                        ToolTip="前进 5 秒">
+                        <ctrl:Icon
+                            Width="16"
+                            Height="16"
+                            Data="{StaticResource Icon.Next}"
+                            Filled="True" />
+                    </Button>
+                </StackPanel>
+
+                <TextBlock
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource MonoText}"
+                    Text="{Binding TimeDisplay}" />
+            </Grid>
+        </Grid>
+    </DockPanel>
 </Window>

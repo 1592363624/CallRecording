@@ -183,7 +183,7 @@ public class RecordingService : IDisposable
         int waitMs = GetIntSetting("蓝牙端点切换等待毫秒", 1200);
         if (policy == PolicySimultaneous) waitMs = 0;
 
-        _logms.LogMessage(
+        _logms.LogDetail(
             $"系统声音采集策略: 策略={policy}, 蓝牙免提切换场景={isBluetoothScenario}, " +
             $"播放端点={render.FriendlyName}({render.MixDescription}), 录制端点={capture.FriendlyName}({capture.MixDescription}), " +
             $"等待={waitMs}ms",

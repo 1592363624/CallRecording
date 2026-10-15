@@ -2,390 +2,672 @@
     x:Class="CallRecording.Views.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:assist="clr-namespace:CallRecording.Helpers"
+    xmlns:ctrl="clr-namespace:CallRecording.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:local="clr-namespace:CallRecording.Converters"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
-    Style="{StaticResource MaterialDesignWindow}"
     Title="{DynamicResource WindowTitle}"
-    Width="1000"
-    Height="650"
-    Background="#F0F0F0"
-    FontFamily="Microsoft YaHei"
+    Width="1260"
+    Height="890"
+    MinWidth="900"
+    MinHeight="560"
+    Style="{StaticResource FluentWindowStyle}"
     WindowStartupLocation="CenterScreen"
+    assist:WindowEffects.RoundedCorners="True"
     mc:Ignorable="d">
 
     <Window.Resources>
-        <local:DoubleToThicknessConverter x:Key="DoubleToThicknessConverter" />
+
+        <!-- 日志行：把 "yyyy-MM-dd HH:mm:ss - [标签] 正文" 拆成四列显示，数据模型不动 -->
+        <Style x:Key="LogTagPill" TargetType="Border" BasedOn="{StaticResource Pill}">
+            <Setter Property="Height" Value="19" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource StrokeBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Converter={StaticResource LogPart}, ConverterParameter=tag}" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <DataTemplate x:Key="LogRowTemplate">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    Grid.Column="0"
+                    Margin="0,0,11,0"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource MonoText}"
+                    Text="{Binding Converter={StaticResource LogPart}, ConverterParameter=time}" />
+                <Ellipse
+                    Grid.Column="1"
+                    Width="6"
+                    Height="6"
+                    Margin="0,0,10,0"
+                    VerticalAlignment="Center"
+                    Fill="{Binding Converter={StaticResource LevelBrush}}" />
+                <Border Grid.Column="2" Margin="0,0,10,0" Style="{StaticResource LogTagPill}">
+                    <TextBlock
+                        FontSize="{StaticResource Font.Size.Micro}"
+                        Foreground="{StaticResource TextTertiaryBrush}"
+                        Text="{Binding Converter={StaticResource LogPart}, ConverterParameter=tag}" />
+                </Border>
+                <TextBlock
+                    Grid.Column="3"
+                    VerticalAlignment="Center"
+                    Foreground="{StaticResource TextPrimaryBrush}"
+                    Text="{Binding Converter={StaticResource LogPart}, ConverterParameter=body}"
+                    TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </DataTemplate>
+
     </Window.Resources>
 
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+        <DockPanel>
 
-        <ListBox x:Name="ListBox_rz"
-                 Margin="10"
-                 Background="White"
-                 BorderBrush="#CCCCCC"
-                 BorderThickness="1"
-                 ItemsSource="{Binding Logs}"
-                 MouseDoubleClick="ListBox_rz_MouseDoubleClick">
-            <ListBox.CommandBindings>
-                <CommandBinding Command="ApplicationCommands.Copy"
-                                Executed="CopyCommand_Executed"
-                                CanExecute="CopyCommand_CanExecute" />
-            </ListBox.CommandBindings>
-        </ListBox>
+            <!-- ==================== 左侧导航 ==================== -->
+            <Border
+                Width="{StaticResource Width.NavRail}"
+                Background="{StaticResource LayerBrush}"
+                BorderBrush="{StaticResource StrokeBrush}"
+                BorderThickness="0,0,1,0"
+                DockPanel.Dock="Left">
+                <DockPanel>
 
+                    <Grid Height="{StaticResource Height.Caption}" DockPanel.Dock="Top">
+                        <StackPanel
+                            Margin="18,0,0,0"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal">
+                            <Border
+                                Width="24"
+                                Height="24"
+                                Background="{StaticResource AccentBrush}"
+                                CornerRadius="6">
+                                <ctrl:Icon
+                                    Width="14"
+                                    Height="14"
+                                    Data="{StaticResource Icon.Mic}"
+                                    Foreground="{StaticResource TextOnAccentBrush}" />
+                            </Border>
+                            <TextBlock
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center"
+                                FontSize="{StaticResource Font.Size.Body}"
+                                FontWeight="SemiBold"
+                                Foreground="{StaticResource TextPrimaryBrush}"
+                                Text="通话录音助手" />
+                        </StackPanel>
+                    </Grid>
 
-        <!--  底部信息栏  -->
-        <Grid Grid.Row="1" />
+                    <StackPanel DockPanel.Dock="Bottom" Margin="18,0,14,12">
+                        <Border Style="{StaticResource Divider}" Margin="0,0,0,10" />
+                        <TextBlock
+                            Style="{StaticResource MetaText}"
+                            FontSize="{StaticResource Font.Size.Micro}"
+                            Text="大部分控件悬浮 3 秒有提示" />
+                        <TextBlock
+                            Margin="0,3,0,0"
+                            Style="{StaticResource MetaText}"
+                            FontSize="{StaticResource Font.Size.Micro}"
+                            Text="正常情况自动捕捉录制起止，快捷键仅供有需求的人" />
+                    </StackPanel>
 
-        <!--  新增扩展区域  -->
-        <StackPanel Grid.Row="2">
-            <Expander
-                ExpandDirection="Down"
-                HorizontalAlignment="Stretch"
-                materialDesign:ExpanderAssist.HorizontalHeaderPadding="35,2,24,2"
-                Grid.Row="2"
-                Margin="10,5,10,5"
-                Header="大部分控件鼠标悬浮3秒有提示,正常情况是软件自动捕捉开始和结束录制,快捷键仅用于有需求的人"
-                IsExpanded="True">
-                <StackPanel Orientation="Vertical">
-                    <TabControl>
-                        <TabItem Header="信息栏">
-                            <Grid x:Name="Bottom_information_bar">
-                                <!--  在线状态标识  -->
-                                <Ellipse
-                                    x:Name="Onlineidentification"
-                                    Width="15"
-                                    Height="15"
-                                    Margin="0,0,0,0"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Bottom"
-                                    Fill="{Binding OnlineStatusColor}"
-                                    ToolTip="{Binding OnlineStatusToolTip}" />
+                    <ListBox
+                        x:Name="Nav"
+                        Margin="0,6,0,0"
+                        DockPanel.Dock="Top"
+                        SelectedIndex="0"
+                        SelectionChanged="Nav_SelectionChanged"
+                        Style="{StaticResource NavRail}">
+                        <ListBoxItem Tag="Record">
+                            <StackPanel Orientation="Horizontal">
+                                <ctrl:Icon VerticalAlignment="Center" Data="{StaticResource Icon.Wave}" />
+                                <TextBlock
+                                    Margin="11,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Text="录制中心" />
+                            </StackPanel>
+                        </ListBoxItem>
+                        <ListBoxItem Tag="Files">
+                            <StackPanel Orientation="Horizontal">
+                                <ctrl:Icon VerticalAlignment="Center" Data="{StaticResource Icon.Folder}" />
+                                <TextBlock
+                                    Margin="11,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Text="录音文件" />
+                            </StackPanel>
+                        </ListBoxItem>
+                        <ListBoxItem Tag="Config">
+                            <StackPanel Orientation="Horizontal">
+                                <ctrl:Icon VerticalAlignment="Center" Data="{StaticResource Icon.Sliders}" />
+                                <TextBlock
+                                    Margin="11,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Text="系统配置" />
+                            </StackPanel>
+                        </ListBoxItem>
+                        <ListBoxItem Tag="Notice">
+                            <StackPanel Orientation="Horizontal">
+                                <ctrl:Icon VerticalAlignment="Center" Data="{StaticResource Icon.Announce}" />
+                                <TextBlock
+                                    Margin="11,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Text="系统公告" />
+                            </StackPanel>
+                        </ListBoxItem>
+                        <ListBoxItem Tag="About">
+                            <StackPanel Orientation="Horizontal">
+                                <ctrl:Icon VerticalAlignment="Center" Data="{StaticResource Icon.Info}" />
+                                <TextBlock
+                                    Margin="11,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Text="关于软件" />
+                            </StackPanel>
+                        </ListBoxItem>
+                    </ListBox>
+                </DockPanel>
+            </Border>
 
-                                <!--  文件大小和磁盘占比信息  -->
-                                <StackPanel
-                                    x:Name="Diskoccupancyinformation"
-                                    Grid.Row="1"
-                                    Width="{Binding Wt}"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center">
+            <!-- ==================== 右侧主区 ==================== -->
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-                                    <!--  显示总容量、可用空间、已用空间、录音文件占用空间  -->
-                                    <TextBlock Margin="1" Text="{Binding TotalSizeFM, StringFormat='磁盘总空间: {0} '}" />
-                                    <TextBlock Margin="1"
-                                               Text="{Binding AvailableFreeSpaceFM, StringFormat='磁盘可用空间: {0} '}" />
-                                    <TextBlock Margin="1" Text="{Binding UsedSpaceFM, StringFormat='磁盘已用空间: {0} '}" />
-                                    <TextBlock Margin="1" Text="{Binding IusedSpaceFM, StringFormat='录音文件占用空间: {0} '}" />
+                <!-- 页面标题由各页自己承担，标题栏只负责拖拽区和窗口按钮 -->
+                <ctrl:CaptionBar Grid.Row="0" ShowTitle="False" />
 
-                                    <!--  柱状图展示四个变量的比例  -->
-                                    <Grid
-                                        Width="{Binding Wt}"
-                                        Height="20"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Center">
-                                        <!--  已用空间部分  -->
-                                        <Rectangle
-                                            Width="{Binding UsedSpaceProportion}"
-                                            HorizontalAlignment="Left"
-                                            Fill="Red" />
+                <Grid Grid.Row="1">
 
-                                        <!--  可用空间部分  -->
-                                        <Rectangle
-                                            Width="{Binding AvailableFreeSpaceProportion}"
-                                            Margin="{Binding UsedSpaceProportion, Converter={StaticResource DoubleToThicknessConverter}}"
-                                            HorizontalAlignment="Left"
-                                            Fill="Green" />
+                    <!-- 录制中心 -->
+                    <Grid Visibility="{Binding SelectedItem.Tag, ElementName=Nav, Converter={StaticResource EqVis}, ConverterParameter=Record}">
+                        <Grid Margin="{StaticResource S.Page}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
 
-                                        <!--  录音文件占用空间部分  -->
-                                        <Rectangle
-                                            Width="{Binding IusedSpaceProportion}"
-                                            Margin="{Binding TotalUsedProportion, Converter={StaticResource DoubleToThicknessConverter}}"
-                                            HorizontalAlignment="Left"
-                                            Fill="Blue" />
+                            <Grid Grid.Row="0" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource PageTitle}" Text="录制中心" />
+                                    <TextBlock
+                                        Margin="0,3,0,0"
+                                        Style="{StaticResource MetaText}"
+                                        Text="双击日志行可打开录音保存目录；选中若干行后 Ctrl+C 复制。" />
+                                </StackPanel>
+                                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                                    <Button
+                                        Command="ApplicationCommands.Copy"
+                                        CommandTarget="{Binding ElementName=ListBox_rz}"
+                                        Content="复制"
+                                        Style="{StaticResource SubtleButton}"
+                                        ToolTip="复制选中的日志行（也可用 Ctrl+C）"
+                                        assist:FieldAssist.LeadingIcon="{StaticResource Icon.Copy}" />
+                                    <Button
+                                        Margin="8,0,0,0"
+                                        Command="{Binding ClearLogsCommand}"
+                                        Content="清除日志"
+                                        Style="{StaticResource SubtleButton}"
+                                        assist:FieldAssist.LeadingIcon="{StaticResource Icon.Trash}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+                                <ListBox
+                                    x:Name="ListBox_rz"
+                                    Padding="0,5"
+                                    ItemTemplate="{StaticResource LogRowTemplate}"
+                                    ItemsSource="{Binding Logs}"
+                                    MouseDoubleClick="ListBox_rz_MouseDoubleClick">
+                                    <!--
+                                        命令绑定的作用域放回 ListBox 自己身上。
+                                        之前挂到 Window.CommandBindings 会崩：Window 的属性先于 Content 解析，
+                                        页头按钮设 Command 时 CommandManager 立刻来问 CanExecute，
+                                        那一刻 ListBox_rz 字段还是 null。
+                                        页头按钮改用 CommandTarget 显式指向本列表，既拿得到绑定又不会提前求值。
+                                    -->
+                                    <ListBox.CommandBindings>
+                                        <CommandBinding
+                                            CanExecute="CopyCommand_CanExecute"
+                                            Command="ApplicationCommands.Copy"
+                                            Executed="CopyCommand_Executed" />
+                                    </ListBox.CommandBindings>
+                                </ListBox>
+                            </Border>
+                        </Grid>
+                    </Grid>
+
+                    <!-- 录音文件（首次进入才实例化，避免启动就扫盘） -->
+                    <ContentControl
+                        x:Name="AudioManagerHost"
+                        Margin="{StaticResource S.Page}"
+                        Visibility="{Binding SelectedItem.Tag, ElementName=Nav, Converter={StaticResource EqVis}, ConverterParameter=Files}" />
+
+                    <!-- 系统配置 -->
+                    <ScrollViewer
+                        Padding="{StaticResource S.Page}"
+                        Visibility="{Binding SelectedItem.Tag, ElementName=Nav, Converter={StaticResource EqVis}, ConverterParameter=Config}"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource PageTitle}" Text="系统配置" />
+
+                            <!-- 原 Expander 头部那句说明搬到这里 -->
+                            <Border Margin="0,12,0,0" Style="{StaticResource HintBar}">
+                                <StackPanel Orientation="Horizontal">
+                                    <ctrl:Icon
+                                        Width="15"
+                                        Height="15"
+                                        Margin="0,1,9,0"
+                                        VerticalAlignment="Top"
+                                        Data="{StaticResource Icon.Info}"
+                                        Foreground="{StaticResource AccentBrush}" />
+                                    <TextBlock
+                                        MaxWidth="820"
+                                        Style="{StaticResource MetaText}"
+                                        Text="正常情况由软件自动捕捉录制起止，快捷键仅用于有需求的人。「添加监控窗口」按住左键拖到目标窗口再松开即可录入，本软件自身的窗口会被自动忽略。" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 快捷键与路径 -->
+                            <Border Margin="0,16,0,0" Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource SectionTitle}" Text="快捷键与保存位置" />
+
+                                    <Grid Margin="0,12,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="启停录制" />
+                                            <TextBox
+                                                x:Name="HotkeyTextBox"
+                                                Width="150"
+                                                HorizontalContentAlignment="Center"
+                                                ToolTip="设置快捷键用于启动或停止录制（正常情况是软件自动捕捉开始和结束录制，快捷键仅用于有需求的人）"
+                                                PreviewKeyDown="HotkeyTextBox_PreviewKeyDown"
+                                                TextAlignment="Center"
+                                                assist:FieldAssist.Placeholder="点击后按组合键" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Margin="0,0,14,0">
+                                            <TextBlock Style="{StaticResource FieldLabel}" Text="结束录制" />
+                                            <TextBox
+                                                x:Name="EndHotkeyTextBox"
+                                                Width="150"
+                                                HorizontalContentAlignment="Center"
+                                                ToolTip="Ctrl+END 为默认的结束录制快捷键（正常情况是软件自动捕捉开始和结束录制，快捷键仅用于有需求的人）"
+                                                PreviewKeyDown="EndHotkeyTextBox_PreviewKeyDown"
+                                                TextAlignment="Center"
+                                                assist:FieldAssist.Placeholder="点击后按组合键" />
+                                        </StackPanel>
+
+                                        <StackPanel
+                                            Grid.Column="2"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
+                                            Orientation="Horizontal">
+                                            <Button
+                                                x:Name="Btn_ChooseSavePath"
+                                                Command="{Binding ChooseSavePathCommand}"
+                                                Content="选择保存路径"
+                                                MouseRightButtonDown="Btn_ChooseSavePath_MouseRightButtonDown"
+                                                ToolTip="左键: 选择录音文件保存路径。&#10;右键: 重置为软件根目录下的默认目录(Recordings/)。"
+                                                assist:FieldAssist.LeadingIcon="{StaticResource Icon.Folder}" />
+                                            <Button
+                                                x:Name="adm"
+                                                Margin="8,0,0,0"
+                                                Content="添加监控窗口"
+                                                PreviewMouseLeftButtonDown="adm_MouseLeftButtonDown"
+                                                PreviewMouseLeftButtonUp="adm_MouseLeftButtonUp"
+                                                PreviewMouseMove="adm_MouseMove"
+                                                PreviewMouseRightButtonDown="adm_MouseRightButtonDown"
+                                                Style="{StaticResource AccentButton}"
+                                                ToolTip="按住左键拖动到要监控的目标窗口上，再松开按钮即可添加（点击无效）。本软件自身的窗口会被自动忽略。"
+                                                assist:FieldAssist.LeadingIcon="{StaticResource Icon.Plus}" />
+                                        </StackPanel>
                                     </Grid>
 
-                                    <!--  颜色说明  -->
-                                    <StackPanel Margin="5" Orientation="Horizontal">
-                                        <TextBlock
-                                            Margin="5"
-                                            Foreground="Red"
-                                            Text="已用空间" />
-                                        <TextBlock
-                                            Margin="5"
-                                            Foreground="Green"
-                                            Text="可用空间" />
-                                        <TextBlock
-                                            Margin="5"
-                                            Foreground="Blue"
-                                            Text="录音文件占用空间" />
-                                        <Button
-                                            x:Name="Button_OpenAudioManager"
-                                            Margin="10,0,0,0"
-                                            Command="{Binding OpenAudioManagerCommand}"
-                                            Content="音频管理"
-                                            Visibility="Collapsed"
-                                            ToolTip="管理录音文件(不建议使用该功能,未开发完成)" />
-                                    </StackPanel>
+                                    <TextBlock
+                                        Margin="0,10,0,0"
+                                        Style="{StaticResource MetaText}"
+                                        Text="{Binding RecordingSavePath, StringFormat='当前保存位置：{0}'}" />
                                 </StackPanel>
+                            </Border>
 
-
-                            </Grid>
-                        </TabItem>
-                        <TabItem Header="系统配置">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="*" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <StackPanel
-                                    Grid.Row="0"
-                                    Margin="20"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Bottom"
-                                    Orientation="Horizontal">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBox x:Name="HotkeyTextBox"
-                                                 Margin="0,0,10,0"
-                                                 PreviewKeyDown="HotkeyTextBox_PreviewKeyDown"
-                                                 VerticalAlignment="Top"
-                                                 ToolTip="设置快捷键用于启动或停止录制(正常情况是软件自动捕捉开始和结束录制,快捷键仅用于有需求的人)"
-                                                 materialDesign:HintAssist.Hint="启停录制"
-                                                 TextAlignment="Center"
-                                                 AcceptsReturn="True"
-                                                 Style="{StaticResource MaterialDesignOutlinedTextBox}"
-                                                 TextWrapping="Wrap"
-                                                 VerticalScrollBarVisibility="Auto" />
-                                        <TextBox x:Name="EndHotkeyTextBox"
-                                                 Margin="0,0,10,0"
-                                                 PreviewKeyDown="EndHotkeyTextBox_PreviewKeyDown"
-                                                 VerticalAlignment="Top"
-                                                 ToolTip="Ctrl+END为默认的结束录制快捷键(正常情况是软件自动捕捉开始和结束录制,快捷键仅用于有需求的人)"
-                                                 materialDesign:HintAssist.Hint="结束录制"
-                                                 TextAlignment="Center"
-                                                 AcceptsReturn="True"
-                                                 Style="{StaticResource MaterialDesignOutlinedTextBox}"
-                                                 TextWrapping="Wrap"
-                                                 VerticalScrollBarVisibility="Auto" />
-                                    </StackPanel>
-                                    <Button x:Name="Btn_ChooseSavePath"
-                                            Margin="0,0,10,0"
-                                            Command="{Binding ChooseSavePathCommand}"
-                                            Content="选择保存路径"
-                                            ToolTip="左键: 选择录音文件保存路径。&#10;右键: 重置为软件根目录下的默认目录(Recordings/)。"
-                                            MouseRightButtonDown="Btn_ChooseSavePath_MouseRightButtonDown" />
-                                    <Button Margin="0,0,10,0" Command="{Binding ClearLogsCommand}" Content="清除日志" />
-                                    <Button
-                                        x:Name="adm"
-                                        Content="添加监控窗口"
-                                        ToolTip="按住左键拖动到要监控的目标窗口上，再松开按钮即可添加（点击无效）。本软件自身的窗口会被自动忽略。"
-                                        PreviewMouseLeftButtonDown="adm_MouseLeftButtonDown"
-                                        PreviewMouseRightButtonDown="adm_MouseRightButtonDown"
-                                        PreviewMouseLeftButtonUp="adm_MouseLeftButtonUp"
-                                        PreviewMouseMove="adm_MouseMove" />
-
-                                </StackPanel>
-
-                                <Grid Grid.Row="1">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
-                                                HorizontalAlignment="Center">
+                            <!-- 开关与格式 -->
+                            <Border Margin="0,14,0,0" Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource SectionTitle}" Text="行为与格式" />
+                                    <WrapPanel Margin="0,8,0,0">
                                         <CheckBox
                                             x:Name="kjzq"
-                                            Margin="10,0,0,0"
-                                            VerticalAlignment="Center"
+                                            Width="150"
+                                            Margin="0,6,20,6"
                                             Command="{Binding StartupCommand}"
-                                            Content="开机自启  " />
-
+                                            Content="开机自启"
+                                            Style="{StaticResource ToggleSwitch}" />
                                         <CheckBox
                                             x:Name="ysms"
-                                            Margin="10,0,0,0"
-                                            VerticalAlignment="Center"
+                                            Width="150"
+                                            Margin="0,6,20,6"
                                             Command="{Binding StealthCommand}"
-                                            Content="隐身模式  "
+                                            Content="隐身模式"
+                                            Style="{StaticResource ToggleSwitch}"
                                             ToolTip="隐身模式启用时，程序在后台运行且不显示窗口和系统托盘图标。" />
-
                                         <CheckBox
                                             x:Name="KeepOriginalFiles"
-                                            Margin="10,0,0,0"
-                                            VerticalAlignment="Center"
+                                            Width="200"
+                                            Margin="0,6,20,6"
                                             Command="{Binding KeepOriginalFilesCommand}"
-                                            Content="保留独立录音文件  "
+                                            Content="保留独立录音文件"
+                                            Style="{StaticResource ToggleSwitch}"
                                             ToolTip="启用后，混音完成的独立录音文件（麦克风和扬声器）将不会被删除" />
-
-                                        <ComboBox
-                                            x:Name="cb_AudioFormats"
-                                            Margin="10,0,0,0"
-                                            ItemsSource="{Binding AudioFormats}"
-                                            SelectedItem="{Binding SelectedFormat}"
-                                            SelectionChanged="Cb_AudioFormats_OnSelectionChanged"
-                                            ToolTip="★推荐★MP3格式文件小(不过录制音频效果也已经优化的其实还不错),WAV格式无损音频(文件大)">
-                                            <ComboBox.ItemTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding}" />
-                                                </DataTemplate>
-                                            </ComboBox.ItemTemplate>
-                                        </ComboBox>
-
-                                        <ComboBox
-                                            x:Name="Loglvl"
-                                            Margin="10,0,0,0"
-                                            ItemsSource="{Binding AvailableLogLevels}"
-                                            SelectedItem="{Binding SelectedLogLevel, Mode=TwoWay}"
-                                            ToolTip="写日志默认是关闭状态,主要用于有问题的时候调试">
-                                            <ComboBox.ItemTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding}" />
-                                                </DataTemplate>
-                                            </ComboBox.ItemTemplate>
-                                        </ComboBox>
-                                    </StackPanel>
-                                </Grid>
-
-                                <Grid Grid.Row="2" x:Name="MonitorLstRoot">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="*" />
-                                    </Grid.RowDefinitions>
-
-                                    <StackPanel Grid.Row="0" Orientation="Horizontal"
-                                                VerticalAlignment="Center" Margin="0,8,0,4">
-                                        <TextBlock Text="监控列表"
-                                                   VerticalAlignment="Center"
-                                                   FontWeight="Bold"
-                                                   Margin="0,0,8,0"
-                                                   ToolTip="每行对应一个待监控窗口；勾选「启用大小检测」并填写宽高后，将按尺寸过滤，避免误录主窗口" />
-                                        <Button Content="清空"
-                                                Margin="6,0,0,0"
-                                                Padding="10,2"
-                                                Command="{Binding DataContext.ClearMonitoredWindowsCommand, ElementName=DataGrid_MonitoredWindows}"
-                                                ToolTip="清空整个监控列表（不可撤销）" />
-                                    </StackPanel>
-
-                                    <TextBlock Grid.Row="1"
-                                               Margin="0,0,0,4"
-                                               Foreground="Gray"
-                                               TextWrapping="Wrap"
-                                               Text="提示: 双击单元格可直接编辑。窗口进程名/类名/标题支持用 '|' 分隔多个候选值,按模糊匹配。宽高/启用检测留空则不进行尺寸校验。" />
-
-                                    <DataGrid x:Name="DataGrid_MonitoredWindows"
-                                              Grid.Row="2"
-                                              AutoGenerateColumns="False"
-                                              CanUserAddRows="False"
-                                              CanUserDeleteRows="False"
-                                              HeadersVisibility="Column"
-                                              SelectionMode="Single"
-                                              ItemsSource="{Binding MonitoredWindows}"
-                                              VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Auto"
-                                              MinHeight="180"
-                                              materialDesign:DataGridAssist.CellPadding="6,4"
-                                              materialDesign:DataGridAssist.ColumnHeaderPadding="8,4">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="进程名"
-                                                                Binding="{Binding ProcessName, UpdateSourceTrigger=PropertyChanged}"
-                                                                Width="160"
-                                                                ToolTipService.ToolTip="窗口所属进程名,不含 .exe,支持 '|' 分隔多个" />
-                                            <DataGridTextColumn Header="窗口类名"
-                                                                Binding="{Binding ClassName, UpdateSourceTrigger=PropertyChanged}"
-                                                                Width="180"
-                                                                ToolTipService.ToolTip="窗口类名,支持 '|' 分隔多个" />
-                                            <DataGridTextColumn Header="窗口标题"
-                                                                Binding="{Binding Title, UpdateSourceTrigger=PropertyChanged}"
-                                                                Width="160"
-                                                                ToolTipService.ToolTip="窗口标题片段,支持 '|' 分隔多个" />
-                                            <DataGridTextColumn Header="宽"
-                                                                Binding="{Binding Width, UpdateSourceTrigger=LostFocus, TargetNullValue=''}"
-                                                                Width="70" />
-                                            <DataGridTextColumn Header="高"
-                                                                Binding="{Binding Height, UpdateSourceTrigger=LostFocus, TargetNullValue=''}"
-                                                                Width="70" />
-                                            <DataGridCheckBoxColumn Header="启用大小检测"
-                                                                    Binding="{Binding SizeCheckEnabled, UpdateSourceTrigger=PropertyChanged}"
-                                                                    Width="100"
-                                                                    ToolTipService.ToolTip="勾选且宽高都填写后,会按客户区尺寸过滤,避免误录主窗口" />
-                                            <DataGridTemplateColumn Header="操作" Width="80">
-                                                <DataGridTemplateColumn.CellTemplate>
+                                        <StackPanel
+                                            Width="220"
+                                            Margin="0,6,0,6"
+                                            Orientation="Horizontal">
+                                            <TextBlock
+                                                Margin="0,0,9,0"
+                                                VerticalAlignment="Center"
+                                                FontSize="{StaticResource Font.Size.Caption}"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                Text="音频格式" />
+                                            <ComboBox
+                                                x:Name="cb_AudioFormats"
+                                                ItemsSource="{Binding AudioFormats}"
+                                                SelectedItem="{Binding SelectedFormat}"
+                                                SelectionChanged="Cb_AudioFormats_OnSelectionChanged"
+                                                ToolTip="★推荐★MP3格式文件小(不过录制音频效果也已经优化的其实还不错),WAV格式无损音频(文件大)">
+                                                <ComboBox.ItemTemplate>
                                                     <DataTemplate>
-                                                        <Button Content="删除"
-                                                                Padding="6,1"
-                                                                Command="{Binding DataContext.RemoveMonitoredWindowCommand, ElementName=DataGrid_MonitoredWindows}"
-                                                                CommandParameter="{Binding}" />
+                                                        <TextBlock Text="{Binding}" />
                                                     </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-                                </Grid>
-
-                            </Grid>
-                        </TabItem>
-
-                        <TabItem Header="系统公告">
-                            <TextBlock x:Name="text_updateLog" Text="因为不强制显示更新公告了,就在这里预留个公告位置吧" />
-                        </TabItem>
-                        <TabItem Header="关于软件">
-                            <StackPanel>
-                                <TextBlock FontSize="20" Foreground="Red" Text="软件是免费且开源的(如果是购买的,去差评并退款)" />
-                                <TextBlock FontSize="20" Foreground="Green">
-                                    <Run Text="Star/Bug/需求-提交: " />
-                                    <Hyperlink
-                                        NavigateUri="https://github.com/1592363624/CallRecording/issues"
-                                        RequestNavigate="Hyperlink_RequestNavigate"><!-- TextDecorations="{x:Null}" -->  <!-- 移除默认下划线 -->
-                                        点我跳转
-                                    </Hyperlink>
-                                </TextBlock>
-                                <!-- <TextBlock FontSize="20"> -->
-                                <!--     <Run Text="问题反馈邮箱:" Foreground="DodgerBlue" /> -->
-                                <!--     <Hyperlink NavigateUri="mailto:1592363624@qq.com" -->
-                                <!--                RequestNavigate="Hyperlink_RequestNavigate"> -->
-                                <!--         1592363624@qq.com -->
-                                <!--     </Hyperlink> -->
-                                <!-- </TextBlock> -->
-                                <TextBlock FontSize="20" Foreground="Red" Text="软件是免费且开源的(如果是购买的,去差评并退款)" />
-                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                                    <TextBlock VerticalAlignment="Center"
-                                               FontSize="14"
-                                               Text="更新模块：" />
-                                    <ComboBox x:Name="Cb_UpdateModule"
-                                              Width="160"
-                                              Margin="6,0,0,0"
-                                              SelectionChanged="Cb_UpdateModule_OnSelectionChanged"
-                                              ToolTip="GitHub：新模块，比对 GitHub Releases，有新版本时弹出通知并跳转。&#10;Legacy：旧模块，使用 52shell 后端，含自动下载安装。">
-                                        <ComboBoxItem Content="GitHub（新模块）" />
-                                        <ComboBoxItem Content="Legacy（旧模块）" />
-                                    </ComboBox>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel
+                                            Margin="0,6,0,6"
+                                            Orientation="Horizontal">
+                                            <TextBlock
+                                                Margin="0,0,9,0"
+                                                VerticalAlignment="Center"
+                                                FontSize="{StaticResource Font.Size.Caption}"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                Text="日志等级" />
+                                            <ComboBox
+                                                x:Name="Loglvl"
+                                                ItemsSource="{Binding AvailableLogLevels}"
+                                                SelectedItem="{Binding SelectedLogLevel, Mode=TwoWay}"
+                                                ToolTip="写日志默认是关闭状态,主要用于有问题的时候调试">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding}" />
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </WrapPanel>
                                 </StackPanel>
+                            </Border>
+
+                            <!-- 监控列表 -->
+                            <Grid x:Name="MonitorLstRoot" Margin="0,14,0,0">
+                                <Border Style="{StaticResource Card}" Padding="16,13,16,16">
+                                    <StackPanel>
+                                        <Grid>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Style="{StaticResource SectionTitle}" Text="监控列表" />
+                                                <ctrl:Icon
+                                                    Width="14"
+                                                    Height="14"
+                                                    Margin="8,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    Data="{StaticResource Icon.Monitor}"
+                                                    Foreground="{StaticResource TextTertiaryBrush}"
+                                                    ToolTip="每行对应一个待监控窗口；勾选「大小检测」并填写宽高后，将按尺寸过滤，避免误录主窗口" />
+                                            </StackPanel>
+                                            <Button
+                                                HorizontalAlignment="Right"
+                                                Command="{Binding DataContext.ClearMonitoredWindowsCommand, ElementName=DataGrid_MonitoredWindows}"
+                                                Content="清空"
+                                                Style="{StaticResource DangerButton}"
+                                                ToolTip="清空整个监控列表（不可撤销）" />
+                                        </Grid>
+
+                                        <TextBlock
+                                            Margin="0,7,0,10"
+                                            Style="{StaticResource MetaText}"
+                                            Text="提示: 双击单元格可直接编辑。窗口进程名/类名/标题支持用 '|' 分隔多个候选值,按模糊匹配。宽高/启用检测留空则不进行尺寸校验。" />
+
+                                        <DataGrid
+                                            x:Name="DataGrid_MonitoredWindows"
+                                            AutoGenerateColumns="False"
+                                            CanUserAddRows="False"
+                                            CanUserDeleteRows="False"
+                                            HeadersVisibility="Column"
+                                            ItemsSource="{Binding MonitoredWindows}"
+                                            MinHeight="180"
+                                            SelectionMode="Single">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn
+                                                    Width="150"
+                                                    Binding="{Binding ProcessName, UpdateSourceTrigger=PropertyChanged}"
+                                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                                    Header="进程名"
+                                                    ToolTipService.ToolTip="窗口所属进程名,不含 .exe,支持 '|' 分隔多个" />
+                                                <DataGridTextColumn
+                                                    Width="180"
+                                                    Binding="{Binding ClassName, UpdateSourceTrigger=PropertyChanged}"
+                                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                                    Header="窗口类名"
+                                                    ToolTipService.ToolTip="窗口类名,支持 '|' 分隔多个" />
+                                                <DataGridTextColumn
+                                                    Width="150"
+                                                    Binding="{Binding Title, UpdateSourceTrigger=PropertyChanged}"
+                                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                                    Header="窗口标题"
+                                                    ToolTipService.ToolTip="窗口标题片段,支持 '|' 分隔多个" />
+                                                <DataGridTextColumn
+                                                    Width="56"
+                                                    Binding="{Binding Width, UpdateSourceTrigger=LostFocus, TargetNullValue=''}"
+                                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                                    Header="宽" />
+                                                <DataGridTextColumn
+                                                    Width="56"
+                                                    Binding="{Binding Height, UpdateSourceTrigger=LostFocus, TargetNullValue=''}"
+                                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                                    Header="高" />
+                                                <DataGridCheckBoxColumn
+                                                    Width="82"
+                                                    Binding="{Binding SizeCheckEnabled, UpdateSourceTrigger=PropertyChanged}"
+                                                    EditingElementStyle="{StaticResource GridEditCheck}"
+                                                    ElementStyle="{StaticResource GridEditCheck}"
+                                                    Header="大小检测"
+                                                    ToolTipService.ToolTip="勾选且宽高都填写后,会按客户区尺寸过滤,避免误录主窗口" />
+                                                <DataGridTemplateColumn
+                                                    Width="72"
+                                                    Header="操作">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button
+                                                                Margin="4,0"
+                                                                Command="{Binding DataContext.RemoveMonitoredWindowCommand, ElementName=DataGrid_MonitoredWindows}"
+                                                                CommandParameter="{Binding}"
+                                                                Content="删除"
+                                                                Style="{StaticResource DangerButton}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+
+                            <!-- 保留：入口仍是 Collapsed，功能未开发完成；改由左侧「录音文件」页承载 -->
+                            <Button
+                                x:Name="Button_OpenAudioManager"
+                                Margin="0,14,0,0"
+                                HorizontalAlignment="Left"
+                                Command="{Binding OpenAudioManagerCommand}"
+                                Content="以独立窗口打开音频管理"
+                                ToolTip="管理录音文件(不建议使用该功能,未开发完成)"
+                                Visibility="Collapsed" />
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- 系统公告 -->
+                    <Border
+                        Margin="{StaticResource S.Page}"
+                        Style="{StaticResource Card}"
+                        Visibility="{Binding SelectedItem.Tag, ElementName=Nav, Converter={StaticResource EqVis}, ConverterParameter=Notice}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Style="{StaticResource SectionTitle}" Text="系统公告" />
+                            <ScrollViewer Grid.Row="1" Margin="0,10,0,0">
+                                <TextBlock
+                                    x:Name="text_updateLog"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    LineHeight="22"
+                                    Text="因为不强制显示更新公告了,就在这里预留个公告位置吧"
+                                    TextWrapping="Wrap" />
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <!-- 关于软件 -->
+                    <Border
+                        Margin="{StaticResource S.Page}"
+                        Style="{StaticResource Card}"
+                        Visibility="{Binding SelectedItem.Tag, ElementName=Nav, Converter={StaticResource EqVis}, ConverterParameter=About}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SectionTitle}" Text="关于软件" />
+                            <TextBlock
+                                Margin="0,14,0,0"
+                                FontSize="{StaticResource Font.Size.Section}"
+                                FontWeight="SemiBold"
+                                Foreground="{StaticResource OkBrush}"
+                                Text="软件是免费且开源的（如果是购买的，去差评并退款）" />
+                            <TextBlock Margin="0,8,0,0" FontSize="{StaticResource Font.Size.Body}">
+                                <Run Foreground="{StaticResource TextSecondaryBrush}" Text="Star / Bug / 需求 提交：" />
+                                <Hyperlink
+                                    NavigateUri="https://github.com/1592363624/CallRecording/issues"
+                                    RequestNavigate="Hyperlink_RequestNavigate">
+                                点我跳转
+                                </Hyperlink>
+                            </TextBlock>
+                            <TextBlock
+                                Margin="0,8,0,0"
+                                FontSize="{StaticResource Font.Size.Body}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                Text="开源地址：github.com/1592363624/CallRecording · 作者：Shell" />
+
+                            <Border Margin="0,18,0,0" Style="{StaticResource Divider}" />
+
+                            <StackPanel Margin="0,16,0,0" Orientation="Horizontal">
+                                <TextBlock
+                                    Width="70"
+                                    VerticalAlignment="Center"
+                                    FontSize="{StaticResource Font.Size.Caption}"
+                                    Foreground="{StaticResource TextSecondaryBrush}"
+                                    Text="更新模块" />
+                                <ComboBox
+                                    x:Name="Cb_UpdateModule"
+                                    Width="180"
+                                    SelectionChanged="Cb_UpdateModule_OnSelectionChanged"
+                                    ToolTip="GitHub：新模块，比对 GitHub Releases，有新版本时弹出通知并跳转。&#10;Legacy：旧模块，使用 52shell 后端，含自动下载安装。">
+                                    <ComboBoxItem Content="GitHub（新模块）" />
+                                    <ComboBoxItem Content="Legacy（旧模块）" />
+                                </ComboBox>
                             </StackPanel>
-                        </TabItem>
-                    </TabControl>
-                </StackPanel>
-            </Expander>
-        </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
 
-        <Canvas Grid.Row="0" x:Name="DragFeedbackLayer" IsHitTestVisible="False" />
+                <!-- ==================== 底部状态条 ==================== -->
+                <Border
+                    Grid.Row="2"
+                    Height="34"
+                    Background="{StaticResource LayerBrush}"
+                    BorderBrush="{StaticResource StrokeBrush}"
+                    BorderThickness="0,1,0,0">
+                    <Grid Margin="16,0">
 
-        <!-- 测试 -->
-        <StackPanel Grid.Row="0" Visibility="Hidden">
-            <Expander
-                HorizontalAlignment="Stretch"
-                materialDesign:ExpanderAssist.HorizontalHeaderPadding="35,2,24,2"
-                Header="">
-                <StackPanel
-                    Margin="24,8,24,16"
-                    Orientation="Vertical"
-                    TextBlock.Foreground="{DynamicResource MaterialDesignBody}">
-                </StackPanel>
-            </Expander>
-        </StackPanel>
-        <!-- 测试 -->
+                        <!-- 在线状态灯：DataContext 由 code-behind 指到 App，所以这里从元素上取 -->
+                        <StackPanel
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Visibility="{Binding SelectedItem.Tag, ElementName=Nav, Converter={StaticResource EqVis}, ConverterParameter=Record}">
+                            <Ellipse
+                                x:Name="Onlineidentification"
+                                Width="8"
+                                Height="8"
+                                Margin="0,0,8,0"
+                                Fill="{Binding OnlineStatusColor}"
+                                ToolTip="{Binding OnlineStatusToolTip}" />
+                            <TextBlock
+                                FontSize="{StaticResource Font.Size.Micro}"
+                                Foreground="{StaticResource TextTertiaryBrush}"
+                                Text="{Binding DataContext.OnlineStatusToolTip, ElementName=Onlineidentification}" />
+                        </StackPanel>
+
+                        <!-- 磁盘占用：三段按 Star 权重自动铺满，不再依赖固定像素宽和 Margin 偏移 -->
+                        <StackPanel
+                            x:Name="Diskoccupancyinformation"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal">
+                            <TextBlock
+                                Margin="0,0,9,0"
+                                FontSize="{StaticResource Font.Size.Micro}"
+                                Foreground="{StaticResource TextTertiaryBrush}"
+                                Text="磁盘" />
+                            <Border
+                                Width="170"
+                                Height="6"
+                                Margin="0,0,11,0"
+                                Background="{StaticResource InputBrush}"
+                                CornerRadius="3">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="{Binding OtherUsedSpace, Converter={StaticResource Star}}" />
+                                        <ColumnDefinition Width="{Binding IusedSpace, Converter={StaticResource Star}}" />
+                                        <ColumnDefinition Width="{Binding AvailableFreeSpace, Converter={StaticResource Star}}" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Background="{StaticResource DiskUsedBrush}" />
+                                    <Border Grid.Column="1" Background="{StaticResource DiskRecordedBrush}" />
+                                    <Border Grid.Column="2" Background="{StaticResource DiskFreeBrush}" />
+                                </Grid>
+                            </Border>
+                            <TextBlock FontSize="{StaticResource Font.Size.Micro}" Foreground="{StaticResource TextTertiaryBrush}"><Run Text="录音 " /><Run Foreground="{StaticResource TextSecondaryBrush}" Text="{Binding IusedSpaceFM}" /><Run Text="  ·  可用 " /><Run Foreground="{StaticResource TextSecondaryBrush}" Text="{Binding AvailableFreeSpaceFM}" /><Run Text="  ·  总 " /><Run Foreground="{StaticResource TextSecondaryBrush}" Text="{Binding TotalSizeFM}" /></TextBlock>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </DockPanel>
+
+        <!-- 拖拽捕获目标窗口时的反馈层，铺满整窗且不拦截鼠标 -->
+        <Canvas
+            x:Name="DragFeedbackLayer"
+            IsHitTestVisible="False"
+            Panel.ZIndex="10" />
     </Grid>
 </Window>

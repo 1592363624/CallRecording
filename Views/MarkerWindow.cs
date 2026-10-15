@@ -19,6 +19,13 @@ namespace CallRecording.Views
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
 
+            // 这是个纯视觉的覆盖层，不该抢焦点也不该参与命中测试：
+            // 它 Topmost 且铺满整屏，一旦哪条路径漏关，抢焦点会把主窗口压下去，
+            // 参与命中测试则会把落点那一小块屏幕的点击吃掉。
+            ShowActivated = false;
+            Focusable = false;
+            IsHitTestVisible = false;
+
             // 覆盖整个屏幕
             Width = SystemParameters.PrimaryScreenWidth;
             Height = SystemParameters.PrimaryScreenHeight;

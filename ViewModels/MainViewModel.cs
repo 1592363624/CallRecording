@@ -211,6 +211,12 @@ namespace CallRecording.ViewModels
 
         public ObservableCollection<string> Logs { get; }
 
+        /// <summary>
+        /// 共享的日志写入器。<see cref="_logms"/> 绑的是界面那个 Logs 集合，
+        /// 「录音文件」页要往同一个集合里写，所以给一个只读出口而不是再 new 一个。
+        /// </summary>
+        public static Logms Log => _logms;
+
         [RelayCommand]
         private void OpenAudioManager()
         {

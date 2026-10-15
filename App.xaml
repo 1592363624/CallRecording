@@ -1,19 +1,28 @@
-﻿<Application
+<Application
     x:Class="CallRecording.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+    xmlns:sys="clr-namespace:System;assembly=System.Runtime"
     StartupUri="/Views/MainWindow.xaml">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <materialDesign:BundledTheme
-                    BaseTheme="Light"
-                    PrimaryColor="DeepPurple"
-                    SecondaryColor="Lime" />
-                <ResourceDictionary Source="pack://application:,,,/MaterialDesignThemes.Wpf;component/Themes/MaterialDesign3.Defaults.xaml" />
+                <!-- 顺序即依赖方向：Tokens 只提供常量，Controls 消费 Tokens，后面依次类推 -->
+                <ResourceDictionary Source="Themes/Tokens.xaml" />
+                <ResourceDictionary Source="Themes/Icons.xaml" />
+                <ResourceDictionary Source="Themes/Controls.xaml" />
+                <ResourceDictionary Source="Themes/DateTime.xaml" />
+                <ResourceDictionary Source="Themes/DataGrid.xaml" />
+                <ResourceDictionary Source="Themes/FluentWindow.xaml" />
+                <ResourceDictionary Source="Themes/Navigation.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!--
+                标题兜底值。MainWindow 拉到版本信息后会用自己的 Resources 覆盖它
+                （见 Views/MainWindow.xaml.cs 里的 Resources 写入），
+                所以这个 key 必须放在 Application 级而不是 Window 级，否则运行时写入会撞 key。
+            -->
+            <sys:String x:Key="WindowTitle">通话录音助手</sys:String>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

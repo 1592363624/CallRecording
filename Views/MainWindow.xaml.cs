@@ -234,7 +234,9 @@ public partial class MainWindow
             text_updateLog.Text = "\n" + UpdateLog + "\n";
             Assembly assembly = Assembly.GetExecutingAssembly();
             FileVersionInfo fileVersionInfo = FileVersionInfo.GetVersionInfo(assembly.Location);
-            Resources.Add("WindowTitle", "通话录音助手 v" + fileVersionInfo.FileVersion);
+            // 用索引器而不是 Resources.Add：Add 遇到同名 key 会抛 ArgumentException，
+            // 而这里的外层 catch 只 Debug.WriteLine，异常被吞掉后标题栏就永远停在无版本号的兜底文案上。
+            Resources["WindowTitle"] = "通话录音助手 v" + fileVersionInfo.FileVersion;
 
             if (Version.Parse(latestVer) > Version.Parse(fileVersionInfo.FileVersion))
             {
@@ -275,7 +277,9 @@ public partial class MainWindow
             Assembly assembly = Assembly.GetExecutingAssembly();
             FileVersionInfo fileVersionInfo = FileVersionInfo.GetVersionInfo(assembly.Location);
             var currentVersion = Version.Parse(fileVersionInfo.FileVersion ?? "0.0.0");
-            Resources.Add("WindowTitle", "通话录音助手 v" + fileVersionInfo.FileVersion);
+            // 用索引器而不是 Resources.Add：Add 遇到同名 key 会抛 ArgumentException，
+            // 而这里的外层 catch 只 Debug.WriteLine，异常被吞掉后标题栏就永远停在无版本号的兜底文案上。
+            Resources["WindowTitle"] = "通话录音助手 v" + fileVersionInfo.FileVersion;
 
             var release = await GitHubUpdateService.GetLatestReleaseAsync();
             if (release == null || string.IsNullOrWhiteSpace(release.TagName))
@@ -430,9 +434,23 @@ public partial class MainWindow
             isDragging = false;
             Mouse.Capture(null);
 
-            // 获取鼠标当前所在的窗口信息
+            // 必须先收掉全屏标记层再处理捕获结果。
+            // 之前这里没收尾：MarkerWindow 是 Topmost 的全屏窗口，而关闭它的只有
+            // adm_MouseMove（按钮上的 PreviewMouseMove，指针离开按钮就再也不触发）
+            // 和右键分支，所以正常左键拖完之后那个黄圈会一直留在屏幕上。
+            CloseMarker();
+
             CaptureWindowInfo();
         }
+    }
+
+    /// <summary>收掉拖拽用的全屏标记层。可重复调用。</summary>
+    private void CloseMarker()
+    {
+        if (markerWindow == null) return;
+
+        markerWindow.Close();
+        markerWindow = null;
     }
 
     private void adm_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
@@ -451,11 +469,7 @@ public partial class MainWindow
             DragFeedbackLayer.Children.Clear();
 
             // 关闭标记窗口
-            if (markerWindow != null)
-            {
-                markerWindow.Close();
-                markerWindow = null;
-            }
+            CloseMarker();
 
             // 强制鼠标状态更新
             e.Handled = true;
@@ -594,18 +608,25 @@ public partial class MainWindow
         }
         else if (markerWindow != null)
         {
-            markerWindow.Close();
-            markerWindow = null;
+            CloseMarker();
         }
     }
 
     private void CopyCommand_CanExecute(object sender, CanExecuteRoutedEventArgs e)
     {
-        e.CanExecute = ListBox_rz.SelectedItems.Count > 0;
+        // ListBox_rz 可能还是 null：CommandManager 会在 XAML 解析过程中就来问一次 CanExecute，
+        // 而页头按钮在文档顺序上排在列表之前。解引用字段而不是 e.Source，就是为了这个守卫必须存在。
+        e.CanExecute = ListBox_rz?.SelectedItems.Count > 0;
     }
 
     private void CopyCommand_Executed(object sender, ExecutedRoutedEventArgs e)
     {
+        if (ListBox_rz is null)
+        {
+            e.Handled = true;
+            return;
+        }
+
         var selectedItems = ListBox_rz.SelectedItems;
         var sb = new StringBuilder();
 

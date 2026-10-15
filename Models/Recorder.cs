@@ -136,7 +136,8 @@ namespace CallRecording.Models
                 if (_isRecording)
                 {
                     // 目标状态已满足：窗口监控可能重复触发，按成功处理，避免重复弹通知
-                    _logms.LogMessage("当前已在录音中，忽略本次启动请求", softwareName);
+                    // 界面只保留「录音服务」那一条，这里进文件
+                    _logms.LogDetail("当前已在录音中，忽略本次启动请求", softwareName);
                     return true;
                 }
 
@@ -153,7 +154,7 @@ namespace CallRecording.Models
                 string mixedBase = Path.ChangeExtension(_outputMixedFileName, null)!;
                 _tempMicrophonePath = mixedBase + ".microphone.tmp.wav";
 
-                _logms.LogMessage($"录音启动请求: 标识={_softwareName}, 保存目录={savePath}, 输出格式={_selectedFormat}",
+                _logms.LogDetail($"录音启动请求: 标识={_softwareName}, 保存目录={savePath}, 输出格式={_selectedFormat}",
                     _softwareName);
                 LogRunEnvironment();
 
@@ -169,7 +170,7 @@ namespace CallRecording.Models
                     return false;
                 }
 
-                _logms.LogMessage($"麦克风端点: {captureInfo}", _softwareName);
+                _logms.LogDetail($"麦克风端点: {captureInfo}", _softwareName);
 
                 try
                 {
@@ -194,7 +195,7 @@ namespace CallRecording.Models
                     _isPaused = false;
                     _recordingStartTime = DateTime.Now;
 
-                    _logms.LogMessage(
+                    _logms.LogDetail(
                         $"麦克风采集中已启动: 设备={captureInfo.FriendlyName}, 采集格式={Describe(_microphoneSource.WaveFormat)}",
                         _softwareName);
                     Utils.通话监控次数add();
@@ -250,6 +251,8 @@ namespace CallRecording.Models
                     return false;
                 }
 
+                // 界面上只需要知道"对方声音这一路有了"，具体挂了哪几个端点、什么格式留在文件里
+                _logms.LogMessage($"系统声音采集已启动: {SystemSoundTrackCount} 路", _softwareName);
                 return true;
             }
         }
@@ -288,7 +291,7 @@ namespace CallRecording.Models
             if (differentDevice)
             {
                 list.Add((Role.Communications, "通话声音(Communications 角色)", "_call"));
-                _logms.LogMessage(
+                _logms.LogDetail(
                     $"检测到 Multimedia({multimediaId}) 与 Communications({communicationsId}) 指向不同设备，额外挂载一路通话声音采集",
                     _softwareName);
             }
@@ -324,7 +327,7 @@ namespace CallRecording.Models
                 return;
             }
 
-            _logms.LogMessage($"{label}端点: {info}", _softwareName);
+            _logms.LogDetail($"{label}端点: {info}", _softwareName);
 
             try
             {
@@ -347,7 +350,7 @@ namespace CallRecording.Models
                 track.Capture.StartRecording();
                 track.Alive = true;
 
-                _logms.LogMessage(
+                _logms.LogDetail(
                     $"{label}采集(loopback)已启动: 设备={info.FriendlyName}, 采集格式={Describe(track.Capture.WaveFormat)}",
                     _softwareName);
             }
@@ -489,7 +492,7 @@ namespace CallRecording.Models
                     if (_microphoneSource != null)
                     {
                         _microphoneSource.StopRecording();
-                        _logms.LogMessage("麦克风采集中已请求停止", _softwareName);
+                        _logms.LogDetail("麦克风采集中已请求停止", _softwareName);
                         // 正常收尾由 OnMicrophoneStopped 触发；再加一个看门狗，
                         // 防止设备异常时停止事件不回来导致会话永久卡在"录音中"
                         _ = Task.Run(async () =>
@@ -720,7 +723,7 @@ namespace CallRecording.Models
             }
 
             bool hasMicrophone = HasAudio(_tempMicrophonePath);
-            _logms.LogMessage(
+            _logms.LogDetail(
                 $"录音概况: 时长≈{durationSeconds}秒, 挂载系统声音路数={attachedTracks}, 有效系统声音轨={tracks.Count}, 麦克风轨={(hasMicrophone ? "有" : "无")}",
                 _softwareName);
 
@@ -761,7 +764,7 @@ namespace CallRecording.Models
                 // 路数越多单路音量越低，避免叠加削波
                 float perTrack = Math.Min(0.7f, Math.Max(0.25f, 1.4f / readers.Count));
 
-                _logms.LogMessage(
+                _logms.LogDetail(
                     $"混音目标格式: {targetRate}Hz/{targetChannels}声道, 输入路数={readers.Count}, 单路音量={perTrack:F2}",
                     _softwareName);
 
@@ -991,7 +994,7 @@ namespace CallRecording.Models
             try
             {
                 string? version = Assembly.GetExecutingAssembly().GetName().Version?.ToString();
-                _logms.LogMessage(
+                _logms.LogDetail(
                     $"运行环境: 系统={RuntimeInformation.OSDescription}, 64位={Environment.Is64BitOperatingSystem}, 运行时=.NET {Environment.Version}, 程序版本={version ?? "未知"}, 管理员={IsRunningAsAdministrator()}",
                     _softwareName);
             }

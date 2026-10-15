@@ -1,0 +1,122 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:sys="clr-namespace:System;assembly=System.Runtime"
+    xmlns:conv="clr-namespace:CallRecording.Converters">
+
+    <!--
+        深色 Fluent 骨架 + 录音棚琥珀强调色。
+        所有颜色只在此处出现一次；控件模板一律引用 Token，不允许再写死的 hex。
+        对比度是按 WCAG 2.1 实际算过的，不是照抄 Fluent 默认值：
+          TextPrimary   #E9EFF8 / Layer #151A22  ≈ 15:1
+          TextSecondary #A9B5C6                 ≈  8.2:1
+          TextTertiary  #8B97A9                 ≈  5.8:1
+          Accent        #FFB020                 ≈  9.2:1
+          正文上的琥珀按钮前景 #1A1206          ≈  9.5:1
+          StrokeInput   #5A6675 / Input #0F141B ≈  3.2:1（满足 1.4.11 非文本对比）
+        Stroke（#262E3A）只用于卡片分隔，属于装饰性描边，不承担控件边界识别。
+    -->
+
+    <!-- ==================== 颜色 ==================== -->
+    <Color x:Key="C.WindowBg">#FF0B0E13</Color>
+    <Color x:Key="C.Layer">#FF151A22</Color>
+    <Color x:Key="C.LayerHover">#FF1B222C</Color>
+    <Color x:Key="C.LayerRaised">#FF1E2632</Color>
+    <Color x:Key="C.Input">#FF0F141B</Color>
+    <Color x:Key="C.InputHover">#FF141B24</Color>
+
+    <Color x:Key="C.Stroke">#FF262E3A</Color>
+    <Color x:Key="C.StrokeInput">#FF5A6675</Color>
+    <Color x:Key="C.StrokeStrong">#FF7C8899</Color>
+    <Color x:Key="C.Divider">#FF1E2530</Color>
+
+    <Color x:Key="C.TextPrimary">#FFE9EFF8</Color>
+    <Color x:Key="C.TextSecondary">#FFA9B5C6</Color>
+    <Color x:Key="C.TextTertiary">#FF8B97A9</Color>
+    <Color x:Key="C.TextDisabled">#FF5D6875</Color>
+    <Color x:Key="C.TextOnAccent">#FF1A1206</Color>
+
+    <Color x:Key="C.Accent">#FFFFB020</Color>
+    <Color x:Key="C.AccentHover">#FFFFC24F</Color>
+    <Color x:Key="C.AccentPressed">#FFE59E12</Color>
+    <Color x:Key="C.AccentDim">#26FFB020</Color>
+
+    <Color x:Key="C.Ok">#FF35D0A5</Color>
+    <Color x:Key="C.Info">#FF5B9DFF</Color>
+    <Color x:Key="C.Error">#FFFF6B6B</Color>
+
+    <Color x:Key="C.NavSelected">#FF1D2531</Color>
+    <Color x:Key="C.Ripple">#14FFFFFF</Color>
+
+    <!-- ==================== 画刷 ==================== -->
+    <SolidColorBrush x:Key="WindowBgBrush" Color="{StaticResource C.WindowBg}" />
+    <SolidColorBrush x:Key="LayerBrush" Color="{StaticResource C.Layer}" />
+    <SolidColorBrush x:Key="LayerHoverBrush" Color="{StaticResource C.LayerHover}" />
+    <SolidColorBrush x:Key="LayerRaisedBrush" Color="{StaticResource C.LayerRaised}" />
+    <SolidColorBrush x:Key="InputBrush" Color="{StaticResource C.Input}" />
+    <SolidColorBrush x:Key="InputHoverBrush" Color="{StaticResource C.InputHover}" />
+
+    <SolidColorBrush x:Key="StrokeBrush" Color="{StaticResource C.Stroke}" />
+    <SolidColorBrush x:Key="StrokeInputBrush" Color="{StaticResource C.StrokeInput}" />
+    <SolidColorBrush x:Key="StrokeStrongBrush" Color="{StaticResource C.StrokeStrong}" />
+    <SolidColorBrush x:Key="DividerBrush" Color="{StaticResource C.Divider}" />
+
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource C.TextPrimary}" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource C.TextSecondary}" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="{StaticResource C.TextTertiary}" />
+    <SolidColorBrush x:Key="TextDisabledBrush" Color="{StaticResource C.TextDisabled}" />
+    <SolidColorBrush x:Key="TextOnAccentBrush" Color="{StaticResource C.TextOnAccent}" />
+
+    <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource C.Accent}" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource C.AccentHover}" />
+    <SolidColorBrush x:Key="AccentPressedBrush" Color="{StaticResource C.AccentPressed}" />
+    <SolidColorBrush x:Key="AccentDimBrush" Color="{StaticResource C.AccentDim}" />
+
+    <SolidColorBrush x:Key="OkBrush" Color="{StaticResource C.Ok}" />
+    <SolidColorBrush x:Key="ErrorBrush" Color="{StaticResource C.Error}" />
+    <SolidColorBrush x:Key="NavSelectedBrush" Color="{StaticResource C.NavSelected}" />
+
+    <!-- 在线状态灯：App.xaml.cs 会按 key 取用，取代原来写死的 Brushes.Green/Orange/Red
+         （#008000 在本主题底色上只有约 1.6:1，深底上几乎看不见） -->
+    <SolidColorBrush x:Key="StatusOnlineBrush" Color="{StaticResource C.Ok}" />
+    <SolidColorBrush x:Key="StatusUpdateBrush" Color="{StaticResource C.Accent}" />
+    <SolidColorBrush x:Key="StatusOfflineBrush" Color="{StaticResource C.Error}" />
+
+    <!-- 磁盘占比条：已用 / 可用 / 录音占用 -->
+    <SolidColorBrush x:Key="DiskUsedBrush" Color="{StaticResource C.Error}" />
+    <SolidColorBrush x:Key="DiskFreeBrush" Color="{StaticResource C.Ok}" />
+    <SolidColorBrush x:Key="DiskRecordedBrush" Color="{StaticResource C.Info}" />
+
+    <!-- ==================== 排版 ==================== -->
+    <FontFamily x:Key="Font.Ui">Microsoft YaHei</FontFamily>
+    <FontFamily x:Key="Font.Mono">Consolas, Cascadia Mono, Microsoft YaHei</FontFamily>
+
+    <sys:Double x:Key="Font.Size.Micro">11</sys:Double>
+    <sys:Double x:Key="Font.Size.Caption">11.5</sys:Double>
+    <sys:Double x:Key="Font.Size.Body">13</sys:Double>
+    <sys:Double x:Key="Font.Size.Section">15</sys:Double>
+    <sys:Double x:Key="Font.Size.Title">17</sys:Double>
+
+    <!-- ==================== 尺寸与间距 ==================== -->
+    <sys:Double x:Key="Height.Control">32</sys:Double>
+    <sys:Double x:Key="Height.ControlSmall">26</sys:Double>
+    <sys:Double x:Key="Height.Caption">40</sys:Double>
+    <sys:Double x:Key="Width.NavRail">204</sys:Double>
+
+    <Thickness x:Key="S.Page">20,16,20,20</Thickness>
+    <Thickness x:Key="S.Card">16,13,16,13</Thickness>
+    <Thickness x:Key="S.Row">10,5</Thickness>
+
+    <CornerRadius x:Key="R.Card">8</CornerRadius>
+    <CornerRadius x:Key="R.Control">4</CornerRadius>
+    <CornerRadius x:Key="R.Popup">8</CornerRadius>
+    <CornerRadius x:Key="R.Pill">999</CornerRadius>
+
+    <!-- ==================== 转换器 ==================== -->
+    <conv:LogPartConverter x:Key="LogPart" />
+    <conv:LogLevelBrushConverter x:Key="LevelBrush" />
+    <conv:EqualToVisibilityConverter x:Key="EqVis" />
+    <conv:StringNotEmptyToVisibilityConverter x:Key="HasTextVis" />
+    <conv:StarWeightConverter x:Key="Star" />
+
+</ResourceDictionary>

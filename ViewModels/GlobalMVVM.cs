@@ -30,8 +30,6 @@ namespace CallRecording.ViewModels
 
         [ObservableProperty] public string usedSpaceFM;
 
-        [ObservableProperty] public int wt = 500;
-
         [ObservableProperty] public bool _isLog = false;
 
         private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
@@ -178,16 +176,14 @@ namespace CallRecording.ViewModels
             PersistAndRaiseChanged();
         }
 
-        // 计算每个部分的比例（总宽度为 wt）
-        public double UsedSpaceProportion => (TotalSize > 0) ? ((double)UsedSpace / TotalSize) * Wt : 0;
+        // 磁盘堆叠条的第一段：录音文件占用是「已用空间」的子集，直接并排三段会把总量算错，
+        // 所以这里先减掉，让 其它已用 + 录音占用 + 可用 == 总容量。
+        public long OtherUsedSpace => UsedSpace > IusedSpace ? UsedSpace - IusedSpace : 0;
 
-        public double AvailableFreeSpaceProportion =>
-            (TotalSize > 0) ? ((double)AvailableFreeSpace / TotalSize) * Wt : 0;
+        // UsedSpace / IusedSpace 变化时这个派生值也要跟着重算，否则磁盘条不会刷新。
+        partial void OnUsedSpaceChanged(long value) => OnPropertyChanged(nameof(OtherUsedSpace));
 
-        public double IusedSpaceProportion => (TotalSize > 0) ? ((double)IusedSpace / TotalSize) * Wt : 0;
-
-        // 用于计算第二个矩形和第三个矩形的偏移量
-        public double TotalUsedProportion => UsedSpaceProportion + AvailableFreeSpaceProportion;
+        partial void OnIusedSpaceChanged(long value) => OnPropertyChanged(nameof(OtherUsedSpace));
 
         /// <summary>
         /// 默认监控列表：内置微信/企业微信/QQNT 的常见组合。

@@ -29,10 +29,43 @@ public partial class App : Application
     public IConfiguration Configuration { get; private set; }
     private static readonly Logger logger = LogManager.GetCurrentClassLogger();
 
+    // 在线状态灯用的画刷。心跳循环跑在工作线程上，而未冻结的 Freezable 有线程亲和性、
+    // 跨线程读取会抛异常，所以三个画刷一律在启动时（UI 线程）从主题里取好并冻结，
+    // 工作线程只读引用、不再碰资源字典。
+    private static Brush _statusOnlineBrush = Brushes.Green;
+    private static Brush _statusUpdateBrush = Brushes.Orange;
+    private static Brush _statusOfflineBrush = Brushes.Red;
+
+    /// <summary>
+    /// 取主题里的状态色（Themes/Tokens.xaml）。取不到时退回原来的系统色，
+    /// 保证主题字典缺失也不会让状态灯变成没颜色。
+    /// </summary>
+    private static void CacheStatusBrushes()
+    {
+        _statusOnlineBrush = FrozenFrom("StatusOnlineBrush", _statusOnlineBrush);
+        _statusUpdateBrush = FrozenFrom("StatusUpdateBrush", _statusUpdateBrush);
+        _statusOfflineBrush = FrozenFrom("StatusOfflineBrush", _statusOfflineBrush);
+    }
+
+    private static Brush FrozenFrom(string key, Brush fallback)
+    {
+        if (Current.TryFindResource(key) is not SolidColorBrush source) return fallback;
+        if (source.IsFrozen) return source;
+
+        var clone = source.Clone();
+        clone.Freeze();
+        return clone;
+    }
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         logger.Info("程序启动");
+
+        // 必须在任何窗口出现之前取资源：MainWindow 的 StartupUri 在这之后才会被解析
+        CacheStatusBrushes();
+        // 首帧心跳之前也显示成主题色，而不是遗留的 Brushes.Red
+        OnlineStatusColor = _statusOfflineBrush;
 
         AppDomain.CurrentDomain.UnhandledException += (s, e) =>
         {
@@ -102,17 +135,17 @@ public partial class App : Application
                         string msg = Heart.SoftHeart(reftoken);
                         if (msg == "心跳成功" && !GlobalsVariables.是否有新版本)
                         {
-                            OnlineStatusColor = Brushes.Green;
+                            OnlineStatusColor = _statusOnlineBrush;
                             OnlineStatusToolTip = "运行正常";
                         }
                         else if (GlobalsVariables.是否有新版本)
                         {
-                            OnlineStatusColor = Brushes.Orange;
+                            OnlineStatusColor = _statusUpdateBrush;
                             OnlineStatusToolTip = "有新版本";
                         }
                         else
                         {
-                            OnlineStatusColor = Brushes.Red;
+                            OnlineStatusColor = _statusOfflineBrush;
                             OnlineStatusToolTip = "离线状态";
                         }
 
