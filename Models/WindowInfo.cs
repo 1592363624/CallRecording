@@ -1,5 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using System.Text;
+using CallRecording.Interop;
 
 public class WindowInfo
 {
@@ -17,22 +18,12 @@ public class WindowInfo
     private const uint WS_EX_LEFT = 0x00000000;
     private const uint WS_EX_WINDOWEDGE = 0x00000100;
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
-
-    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-
-    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-    private static extern int GetWindowTextLength(IntPtr hWnd);
 
     // 获取窗口样式并解析
     public static string GetWindowStyles(IntPtr hWnd)
     {
-        int styleValue = GetWindowLong(hWnd, GWL_STYLE);
+        int styleValue = NativeMethods.GetWindowLong(hWnd, GWL_STYLE);
         StringBuilder styles = new StringBuilder();
 
         // 按位检查样式
@@ -46,7 +37,7 @@ public class WindowInfo
     // 获取扩展样式并解析
     public static string GetExtendedStyles(IntPtr hWnd)
     {
-        int exStyleValue = GetWindowLong(hWnd, GWL_EXSTYLE);
+        int exStyleValue = NativeMethods.GetWindowLong(hWnd, GWL_EXSTYLE);
         StringBuilder exStyles = new StringBuilder();
 
         // 按位检查扩展样式
@@ -59,18 +50,18 @@ public class WindowInfo
     public static string GetWindowClassName(IntPtr hWnd)
     {
         StringBuilder className = new StringBuilder(256);
-        GetClassName(hWnd, className, className.Capacity);
+        NativeMethods.GetClassName(hWnd, className, className.Capacity);
         return className.ToString();
     }
 
     // 获取窗口标题
     public static string GetWindowTitle(IntPtr hWnd)
     {
-        int length = GetWindowTextLength(hWnd);
+        int length = NativeMethods.GetWindowTextLength(hWnd);
         if (length == 0) return string.Empty;
 
         StringBuilder title = new StringBuilder(length + 1);
-        GetWindowText(hWnd, title, title.Capacity);
+        NativeMethods.GetWindowText(hWnd, title, title.Capacity);
         return title.ToString();
     }
 }

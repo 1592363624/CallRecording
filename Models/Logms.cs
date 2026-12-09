@@ -9,14 +9,22 @@ namespace CallRecording.Models
         private readonly ObservableCollection<string> _logs;
         private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
+        /// <summary>
+        /// 界面日志最多保留多少条。默认 2000 条，可由配置「界面日志最大条数」覆盖。
+        /// 界面集合无上限时，长时间运行会一直涨，ListBox 的滚动和内存都会越来越差。
+        /// </summary>
+        private readonly int _maxUiLines;
+
         public Logms()
         {
             _logs = new ObservableCollection<string>();
+            _maxUiLines = 2000;
         }
 
-        public Logms(ObservableCollection<string> logs)
+        public Logms(ObservableCollection<string> logs, int maxUiLines = 2000)
         {
             _logs = logs;
+            _maxUiLines = Math.Max(100, maxUiLines);
         }
 
         /// <summary>用户需要看到的事件：界面 + 文件</summary>
@@ -79,7 +87,15 @@ namespace CallRecording.Models
             // 因此统一通过 Dispatcher 投递到 UI 线程更新。
             try
             {
-                Application.Current?.Dispatcher?.BeginInvoke(() => _logs.Add(timestampedMessage));
+                Application.Current?.Dispatcher?.BeginInvoke(() =>
+                {
+                    _logs.Add(timestampedMessage);
+                    // 环形缓冲：只裁掉最旧的记录，避免界面集合无限增长
+                    while (_logs.Count > _maxUiLines)
+                    {
+                        _logs.RemoveAt(0);
+                    }
+                });
             }
             catch
             {

@@ -39,7 +39,7 @@ public static class NotificationService
                 .AddText(message)
                 .Show();
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             ShowFallbackNotification(title, message);
         }

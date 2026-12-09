@@ -1,10 +1,9 @@
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using CallRecording.Interop;
 using Microsoft.Toolkit.Uwp.Notifications;
 using MySharedProject;
 using MySharedProject.Model;
@@ -15,21 +14,6 @@ namespace CallRecording.Models
     public static class Utils
     {
         private const string AppSettingsFileName = "appsettings.json";
-
-        [DllImport("user32.dll")]
-        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-
-        [DllImport("user32.dll")]
-        private static extern uint GetDpiForWindow(IntPtr hWnd);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct RECT
-        {
-            public int Left;
-            public int Top;
-            public int Right;
-            public int Bottom;
-        }
 
         public static string GetFormattedTime()
         {
@@ -46,14 +30,14 @@ namespace CallRecording.Models
             if (hWnd == IntPtr.Zero)
                 return new Size(0, 0);
 
-            if (!GetWindowRect(hWnd, out RECT rect))
+            if (!NativeMethods.GetWindowRect(hWnd, out NativeMethods.RECT rect))
                 return new Size(0, 0);
 
             int width = rect.Right - rect.Left;
             int height = rect.Bottom - rect.Top;
 
             // 获取 DPI 缩放因子
-            double dpi = GetDpiForWindow(hWnd);
+            double dpi = NativeMethods.GetDpiForWindow(hWnd);
             double scale = dpi / 96.0;
 
             return new Size(width / scale, height / scale);
@@ -237,8 +221,8 @@ namespace CallRecording.Models
             // string appDirectory = AppDomain.CurrentDomain.BaseDirectory;
             // 确定 appsettings.json 路径
             // string RootPath = Path.Combine(appDirectory, AppSettingsFileName);   //软件根目录(单文件的时候是在临时目录C:\Users\<你用户名>\AppData\Local\Temp\.net\<程序名>\<随机hash>\)
-            string appSettingsPath = DataSource.Configurationfilepath; //"C:\\Shell\\CallRecording\\appsettings.json"
-            string exePath = Path.GetDirectoryName(Environment.ProcessPath);
+            string appSettingsPath = DataSource.Configurationfilepath;
+            string exePath = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
             string NLogPath = Path.Combine(exePath, "NLog.config");
             // 文件字典：嵌入资源名 -> 输出路径
             var resourceToPathMap = new Dictionary<string, string>
@@ -267,12 +251,6 @@ namespace CallRecording.Models
             }
 
 
-            // 确保下载缓存目录存在
-            string directoryPath = Path.GetDirectoryName("C:\\Shell\\Download");
-            if (!Directory.Exists(directoryPath))
-            {
-                Directory.CreateDirectory(directoryPath);
-            }
         }
 
         /// <summary>
@@ -311,114 +289,6 @@ namespace CallRecording.Models
             }
         }
 
-
-        /// <summary>
-        /// 解压缩zip文件
-        /// </summary>
-        /// <param name="zipFilePath"></param>
-        /// <param name="destinationFolder"></param>
-        public static void UnzipFile(string zipFilePath, string destinationFolder)
-        {
-            try
-            {
-                // 确保目标目录存在，如果不存在则创建
-                if (!Directory.Exists(destinationFolder))
-                {
-                    Directory.CreateDirectory(destinationFolder);
-                }
-
-                // 使用 ZipFile 解压文件
-                ZipFile.ExtractToDirectory(zipFilePath, destinationFolder);
-                Console.WriteLine($"文件解压缩成功，解压至 {destinationFolder}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"解压缩过程中发生错误: {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// 用于释放更新文件的脚本
-        /// </summary>
-        public static void UnzipBat()
-        {
-            // 获取当前应用程序路径（自动处理路径格式）
-            // string appPath = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');    //Shadow Copy 或 Single-File Publish 机制可能会导致路径错误
-            string appPath = Environment.CurrentDirectory;
-
-            // 定义.bat文件路径
-            string batFilePath = Path.Combine(appPath, "temp_script.bat");
-
-            try
-            {
-                // string batContent = GlobalsVariables.gv.script;
-                // 原始批处理模板
-                string batContent = @"@echo off
-setlocal enabledelayedexpansion
-
-REM ################ 核心逻辑 ################
-REM 强制设置目标路径为当前脚本所在目录
-set ""TargetDir=%~dp0""
-set ""TargetDir=%TargetDir:\=/%""
-set ""TargetDir=%TargetDir:/=\%""
-if ""%TargetDir:~-1%""=="""" set ""TargetDir=%TargetDir:~0,-1%""
-REM ##########################################
-
-
-REM 结束进程
-tasklist /FI ""IMAGENAME eq CallRecording.exe"" 2>NUL | find /I ""CallRecording.exe"" >NUL && taskkill /F /IM ""CallRecording.exe""
-
-REM 解压固定路径的ZIP
-powershell -Command ""Expand-Archive -Path '%TargetDir%\CallRecording.zip' -DestinationPath '%TargetDir%' -Force""
-
-REM 清理固定路径的ZIP
-del /F /Q ""%TargetDir%\CallRecording.zip"" >nul 2>&1
-
-REM 启动程序
-start """" /D ""%TargetDir%"" CallRecording.exe
-
-REM 自删除
-start """" /B cmd /c ""timeout /t 1 /nobreak >nul & del /F /Q ""%~f0""""
-exit
-";
-
-                // 仅替换目标路径为当前程序目录
-                batContent = batContent.Replace("set \"TargetDir=%~dp0\"", $"set \"TargetDir={appPath}\"");
-
-                File.WriteAllText(batFilePath, batContent);
-                // 静默运行批处理
-                using (Process process = new Process())
-                {
-                    process.StartInfo = new ProcessStartInfo
-                    {
-                        FileName = batFilePath,
-                        WindowStyle = ProcessWindowStyle.Hidden,
-                        CreateNoWindow = true,
-                        UseShellExecute = false
-                    };
-                    process.Start();
-                    process.WaitForExit();
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"操作失败: {ex}");
-            }
-            finally
-            {
-                if (File.Exists(batFilePath))
-                {
-                    try
-                    {
-                        File.Delete(batFilePath);
-                    }
-                    catch
-                    {
-                        /* 忽略清理失败 */
-                    }
-                }
-            }
-        }
 
         /// <summary>
         /// 初始化appsettings.json设置官方认定的默认值
@@ -541,6 +411,25 @@ exit
             EnsureDefault("窗口事件防抖毫秒", "2000");
             EnsureDefault("写入线程退场等待毫秒", "5000");
             EnsureDefault("残留写入线程等待毫秒", "2000");
+
+            // 日志/隐私/生命周期/磁盘保护（本轮架构治理新增）
+            // 界面日志条数上限：防止长时间运行后 ListBox 无限增长
+            EnsureDefault("界面日志最大条数", "2000");
+            // 窗口标题默认脱敏：窗口标题常包含聊天对象/文档名等隐私信息，排查识别问题时可临时打开
+            EnsureDefault("日志记录窗口标题", "False");
+            // 程序退出时等待录音收尾的最长时间；超时只提示，不强杀收尾线程
+            EnsureDefault("退出等待收尾毫秒", "15000");
+            // 启动时清理超过该天数的残留临时音轨（崩溃/强杀会留下 .tmp.wav）
+            EnsureDefault("临时文件保留天数", "3");
+            // 开录前要求的最低可用磁盘空间（MB），低于该值直接拒绝启动并提示
+            EnsureDefault("录音最低可用磁盘兆字节", "500");
+            // 诊断包保留数量：导出目录只保留最近 N 份，避免反馈材料越积越多
+            EnsureDefault("诊断包保留数量", "10");
+
+            // 录音保留策略：默认全部关闭，用户显式配置后才清理；最少保留文件数防止误删最新录音
+            EnsureDefault("录音保留天数", "0");
+            EnsureDefault("录音最大占用兆字节", "0");
+            EnsureDefault("录音保留最少文件数", "10");
 
             if (ConfigurationHelper.GetSetting("音频格式") == "NULL")
             {

@@ -99,12 +99,17 @@ namespace CallRecording.Models
 
         private readonly object _lockObject = new();
         private readonly Logms _logms;
+        private readonly AppState _appState;
+        /// <summary>显式会话状态机：状态转换可测试，不再只靠多个布尔字段的组合去推断</summary>
+        private readonly RecordingSessionStateMachine _stateMachine = new();
         private volatile bool _isRecording;
         private volatile bool _isPaused;
         private volatile bool _finalized;
         private volatile bool _finalizeStarted;
         // 用户主动停止：用于区分"用户停止"和"端点被系统拆掉"
         private volatile bool _stoppingByUser;
+        /// <summary>停止或已收尾（直接读 volatile 字段，避免 Volatile.Read(ref volatile) 的 CS0420 警告）</summary>
+        private bool StopOrFinalized => _stoppingByUser || _finalized;
         private DateTime _recordingStartTime;
         private string _softwareName = "录音器";
         private string _savePath = "";
@@ -148,6 +153,13 @@ namespace CallRecording.Models
 
         // 当前会话的写入组件（每通新建一个，绝不复用）
         private volatile WriteSession? _writeSession;
+
+        /// <summary>
+        /// 本通收尾完成信号。程序退出时要等它，否则后台混音/转码还没跑完进程就没了，
+        /// 用户看到的就是"点退出后最后一通录音不见了"。
+        /// 每通在 PrepareSession 里新建一个，RequestFinalize 捕获自己那一份并在 finally 置位。
+        /// </summary>
+        private volatile TaskCompletionSource<bool>? _finalizeCompletion;
         /// <summary>
         /// 还没停干净的写入组件。只有"这一通已经不在录了"的时候才会批量清理：
         /// PrepareSession 开头就被 _isRecording 挡住，所以走到批量回收这一步时列表里
@@ -244,10 +256,12 @@ namespace CallRecording.Models
         /// </summary>
         public event EventHandler<string>? EndpointMayBeHeld;
 
-        public Recorder(Logms logms, AudioFormat selectedFormat, Action<Action>? deviceWorkMarshaler = null)
+        public Recorder(Logms logms, AudioFormat selectedFormat, AppState appState,
+            Action<Action>? deviceWorkMarshaler = null)
         {
             _logms = logms;
             _selectedFormat = selectedFormat;
+            _appState = appState;
             _deviceWorkMarshaler = deviceWorkMarshaler;
         }
 
@@ -264,6 +278,11 @@ namespace CallRecording.Models
         public int SessionCount => _sessionCount;
 
         private int _sessionCount;
+
+        /// <summary>本次会话 ID，写入诊断日志，便于把窗口事件/设备恢复/收尾串成一条时间线</summary>
+        public string SessionId => _sessionId;
+        private string _sessionId = "";
+        private static int _sessionSeq;
 
         private int _staleTimersIgnored;
 
@@ -294,6 +313,20 @@ namespace CallRecording.Models
 
         /// <summary>麦克风这一路当前是否活着（重连成功后会重新变 true）</summary>
         public bool IsMicrophoneAlive => CountAlive(TrackKind.Microphone) > 0;
+
+        /// <summary>当前会话状态，供界面/测试观察；设备逻辑仍以现有标志位为准</summary>
+        public RecordingSessionState SessionState => _stateMachine.State;
+
+        /// <summary>
+        /// 记录一次状态转换。非法转换只记日志、不抛异常：
+        /// 现场优先保证录音可用，状态机用于把异常路径暴露出来，而不是把录音拦下来。
+        /// </summary>
+        private void Transition(RecordingSessionState next)
+        {
+            RecordingSessionState previous = _stateMachine.State;
+            if (_stateMachine.TryTransition(next)) return;
+            _logms.LogDetail($"录音会话状态转换被拒绝: {previous} -> {next}", _softwareName);
+        }
 
         /// <summary>
         /// 已经请求停止、但停止回调还没落地的那一段。
@@ -632,7 +665,10 @@ namespace CallRecording.Models
                 return false;
             }
 
+            Transition(RecordingSessionState.Beginning);
+
             _softwareName = string.IsNullOrWhiteSpace(softwareName) ? "录音器" : softwareName;
+            _sessionId = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Interlocked.Increment(ref _sessionSeq):D3}";
             _savePath = savePath;
 
             // 保存目录不在就先补上：配置里指的路径可能早被删掉（临时目录最容易被清），
@@ -649,8 +685,34 @@ namespace CallRecording.Models
                 return false;
             }
 
+            // 开录前检查磁盘余量：两路 48kHz/16bit 临时 WAV 约 1.4GB/小时，
+            // 磁盘写满时再失败会留下半截临时文件，不如在开始前就明确拒绝。
+            int minFreeMb = GetIntSetting("录音最低可用磁盘兆字节", 500);
+            if (minFreeMb > 0)
+            {
+                try
+                {
+                    var drive = new DriveInfo(Path.GetPathRoot(savePath)!);
+                    long required = minFreeMb * 1024L * 1024L;
+                    if (drive.IsReady && drive.AvailableFreeSpace < required)
+                    {
+                        errorMessage =
+                            $"录音保存目录所在磁盘可用空间不足：剩余 {drive.AvailableFreeSpace / 1024 / 1024}MB，" +
+                            $"要求至少 {minFreeMb}MB。请清理磁盘或更换保存位置后再试";
+                        _logms.LogError(errorMessage, _softwareName);
+                        return false;
+                    }
+                }
+                catch
+                {
+                    // 网络盘/特殊卷读不到剩余空间时不阻断录音，交给写入阶段的异常处理
+                }
+            }
+
             _finalized = false;
             _finalizeStarted = false;
+            // 每通一个独立的收尾完成信号：旧一通迟到的置位不能把新一通的等待提前放行
+            _finalizeCompletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             // 只有在"这次建立期间没来过挂断"时才清停止标志，否则 BeginSession 会照常开成一通没人停的录音
             if (!_stopArrivedDuringStart) _stoppingByUser = false;
             _recoverInFlight = false;
@@ -715,10 +777,27 @@ namespace CallRecording.Models
             string ext = ExtOf(_sessionFormat);
             _outputMixedFileName = Utils.GenerateFilename(savePath, _softwareName + "_mixed", ext);
             _outputMicrophoneFileName = Utils.GenerateFilename(savePath, _softwareName + "_microphone", ext);
-            _mixedBasePath = Path.ChangeExtension(_outputMixedFileName, null)!
-                             + ".t" + Interlocked.Increment(ref _tempScope);
 
-            _logms.LogDetail($"录音启动请求: 标识={_softwareName}, 保存目录={savePath}, 输出格式={_sessionFormat}",
+            // 临时轨统一放进输出目录下的 .tmp 子目录：
+            // 1) 用户打开录音目录时不会把 .tmp.wav 当成正式录音；
+            // 2) 崩溃/强杀留下的残留可以按目录整体清理，不会和正式文件混在一起。
+            string tempDirectory = Path.Combine(savePath, ".tmp");
+            try
+            {
+                Directory.CreateDirectory(tempDirectory);
+            }
+            catch (Exception ex)
+            {
+                errorMessage = $"无法创建临时录音目录: {tempDirectory}（{ex.Message}）";
+                _logms.LogError(errorMessage, _softwareName);
+                return false;
+            }
+
+            _mixedBasePath = Path.Combine(
+                tempDirectory,
+                Path.GetFileNameWithoutExtension(_outputMixedFileName) + ".t" + Interlocked.Increment(ref _tempScope));
+
+            _logms.LogDetail($"录音启动请求: 会话ID={_sessionId}, 标识={_softwareName}, 保存目录={savePath}, 输出格式={_sessionFormat}",
                 _softwareName);
             // 运行环境快照不在这里打：它要读端点表，而本方法整段是抱着会话锁跑的。
             // 调用方在进入锁之前用 LogRunEnvironment(softwareName) 打同一份信息。
@@ -755,10 +834,11 @@ namespace CallRecording.Models
                 }
 
                 _isRecording = true;
-                GlobalsVariables.是否正在录音 = true;
+                _appState.IsRecording = true;
                 _isPaused = false;
                 _recordingStartTime = DateTime.Now;
                 _sessionCount++;
+                Transition(RecordingSessionState.Recording);
             }
 
             Utils.通话监控次数add();
@@ -955,9 +1035,11 @@ namespace CallRecording.Models
             lock (_lockObject)
             {
                 _isRecording = false;
-                GlobalsVariables.是否正在录音 = false;
+                _appState.IsRecording = false;
                 _microphoneOptional = false;
             }
+
+            Transition(RecordingSessionState.Idle);
             // 认领一次、全程只用这份快照：半途插进来的新会话不该被这次回收误伤，
             // 反过来这次没回收干净的轨也会被下一次 PrepareSession 当作残留收走。
             var session = ClaimTracksForCleanup();
@@ -998,7 +1080,7 @@ namespace CallRecording.Models
             bool ok = OpenMicrophoneWithRetry(
                 Open,
                 () => lastError,
-                () => Volatile.Read(ref _stoppingByUser) || Volatile.Read(ref _finalized),
+                () => StopOrFinalized,
                 IsTransientMicrophoneOpenFailure,
                 fullBudgetMs,
                 Math.Max(100, DevicePollMs()),
@@ -1390,7 +1472,7 @@ namespace CallRecording.Models
                         // 失败（不抛异常，所以这一次没留下任何原因），循环也会误判成"还在重建"
                         // 继续白等预算，而这段时间正挤着本通的系统声音挂载认领。
                         () => _lastSystemAttachError ?? string.Empty,
-                        () => Volatile.Read(ref _stoppingByUser) || Volatile.Read(ref _finalized),
+                        () => StopOrFinalized,
                         HasTransientOpenHResult,
                         Math.Max(0, DeviceWaitMs()),
                         Math.Max(100, DevicePollMs()),
@@ -2278,6 +2360,7 @@ namespace CallRecording.Models
                 if (_stoppingByUser) return;
 
                 _stoppingByUser = true;
+                Transition(RecordingSessionState.Stopping);
                 try
                 {
                     // 与启动顺序相反：先摘系统声音再停麦克风，降低两端同时重建时蓝牙链路抖动的概率
@@ -2338,17 +2421,20 @@ namespace CallRecording.Models
             WriteSession? ws;
             List<CaptureTrack> session;
             bool sessionWasLive;
+            TaskCompletionSource<bool>? finalizeCompletion;
             lock (_lockObject)
             {
                 if (_finalizeStarted) return;
                 _finalizeStarted = true;
+                Transition(RecordingSessionState.Finalizing);
                 _finalized = true;
+                finalizeCompletion = _finalizeCompletion;
                 // 这一刻这通电话到底"开始"过没有。挂断落在采集设备还没开好的那几秒里时，
                 // 麦克风可能已经采到几百毫秒声音，但这根本不是一通通话：
                 // 以前照样混出一个几十 KB 的 mp3 躺在录音目录里，用户看到的就是"莫名其妙多一个文件"。
                 sessionWasLive = _isRecording;
                 _isRecording = false;
-                GlobalsVariables.是否正在录音 = false;
+                _appState.IsRecording = false;
                 _isPaused = false;
                 // 会话从未真正开始过（启动就失败）时相减会得到负数并溢出成 int.MinValue
                 attachedTracks = _tracks.Count(t => t.Kind == TrackKind.SystemSound && (t.Alive || t.BytesQueued > 0));
@@ -2391,20 +2477,59 @@ namespace CallRecording.Models
                         catch (Exception ex)
                         {
                             _logms.LogError($"生成最终录音文件时发生异常: {ex.Message}", _softwareName, ex);
-                            DeleteTempTracks(session);
+                            // 失败时绝不删除原始临时轨：那是一通录音最后一份可恢复数据。
+                            // 移到 Recovered 子目录并明确提示，用户至少还能拿回 WAV。
+                            QuarantineTracks(session, ex.Message);
                         }
                         finally
                         {
+                            // 只有仍停留在收尾状态时才回 Idle；如果下一通已经开始（Beginning/Recording），
+                            // 这里绝不能把它的状态清掉。
+                            if (_stateMachine.State is RecordingSessionState.Finalizing or RecordingSessionState.Stopping)
+                            {
+                                _stateMachine.TryTransition(RecordingSessionState.Idle);
+                            }
+
                             RecordingStopped?.Invoke(this, EventArgs.Empty);
+                            // 置位放在所有收尾动作之后：退出流程看到它时，文件已经真正落盘
+                            finalizeCompletion?.TrySetResult(true);
                         }
                     });
                 }
                 catch (Exception ex)
                 {
                     _logms.LogError($"收尾录音资源时发生异常: {ex.Message}", _softwareName, ex);
+                    if (_stateMachine.State is RecordingSessionState.Finalizing or RecordingSessionState.Stopping)
+                    {
+                        _stateMachine.TryTransition(RecordingSessionState.Idle);
+                    }
+
                     RecordingStopped?.Invoke(this, EventArgs.Empty);
+                    finalizeCompletion?.TrySetResult(true);
                 }
             });
+        }
+
+        /// <summary>
+        /// 等待当前会话收尾完成（文件已释放、混音/转码已结束）。
+        /// 返回 false 表示超时；调用方决定是否继续退出。没有会话时立即返回 true。
+        /// </summary>
+        public Task<bool> WaitForFinalizeAsync(TimeSpan timeout)
+        {
+            TaskCompletionSource<bool>? completion;
+            lock (_lockObject)
+            {
+                completion = _finalizeCompletion;
+            }
+
+            if (completion == null || completion.Task.IsCompleted) return Task.FromResult(true);
+            return WaitWithTimeoutAsync(completion.Task, timeout);
+        }
+
+        private static async Task<bool> WaitWithTimeoutAsync(Task task, TimeSpan timeout)
+        {
+            Task completed = await Task.WhenAny(task, Task.Delay(timeout)).ConfigureAwait(false);
+            return completed == task;
         }
 
         /// <summary>
@@ -2791,7 +2916,8 @@ namespace CallRecording.Models
             {
                 if (!_isRecording || _isPaused) return;
                 _isPaused = true;
-                // 这里绝不能把 GlobalsVariables.是否正在录音 清成 false：
+                Transition(RecordingSessionState.Paused);
+                // 这里绝不能把 AppState.IsRecording 清成 false：
                 // 全局热键的"结束录音"那一支（默认 Ctrl+End）就是拿它当条件的（GlobalHotkey.cs:131），
                 // 一清就等于用户在暂停期间按什么都没有反应 —— 暂停中恰恰是最想按停的时刻。
                 // 这个标志的语义只有一个读者，就是"有一通录音还开着（含暂停）"。
@@ -2805,6 +2931,7 @@ namespace CallRecording.Models
             {
                 if (!_isRecording || !_isPaused) return;
                 _isPaused = false;
+                Transition(RecordingSessionState.Recording);
                 _logms.LogMessage("录音已恢复,正在继续录音", _softwareName);
             }
         }
@@ -2852,7 +2979,8 @@ namespace CallRecording.Models
             int systemTracks = tracks.Count - microphoneTracks;
 
             _logms.LogDetail(
-                $"录音概况: 时长≈{durationSeconds}秒, 挂载系统声音路数={attachedTracks}, 有效音轨: 麦克风={microphoneTracks}段 系统声音={systemTracks}段",
+                $"录音概况: 会话ID={_sessionId}, 时长≈{durationSeconds}秒, 挂载系统声音路数={attachedTracks}, " +
+                $"有效音轨: 麦克风={microphoneTracks}段 系统声音={systemTracks}段",
                 _softwareName);
 
             if (tracks.Count == 0)
@@ -2900,52 +3028,15 @@ namespace CallRecording.Models
         private void BuildMixedFile(List<CaptureTrack> tracks, int microphoneTracks, int attachedTracks,
             string mixedPath)
         {
-            var readers = new List<WaveFileReader>();
             // 落在本次收尾定格的那个文件名上，不读字段：字段可能已经是下一通的输出名了
             string target = string.IsNullOrWhiteSpace(mixedPath) ? _outputMixedFileName : mixedPath;
-            try
-            {
-                foreach (var track in tracks) readers.Add(new WaveFileReader(track.TempPath));
-
-                int targetRate = readers.Max(r => r.WaveFormat.SampleRate);
-                int targetChannels = Math.Min(2, Math.Max(1, readers.Max(r => r.WaveFormat.Channels)));
-                // 路数越多单路音量越低，避免叠加削波
-                float perTrack = Math.Min(0.7f, Math.Max(0.25f, 1.4f / readers.Count));
-
-                _logms.LogDetail(
-                    $"混音目标格式: {targetRate}Hz/{targetChannels}声道, 输入路数={readers.Count}, 单路音量={perTrack:F2}",
-                    _softwareName);
-
-                if (readers.Count == 1)
-                {
-                    // 只有一条轨：不做衰减，直接转码。
-                    // 但 >2 声道必须先下混：MP3(LAME) 根本不接受多于 2 声道，
-                    // 5.1/7.1 扬声器或多声道声卡上"单轨"也会走到这里。
-                    ISampleProvider single = readers[0].ToSampleProvider();
-                    if (single.WaveFormat.Channels > 2)
-                        single = new DownmixSampleProvider(single, 2);
-                    WriteProvider(single, target, _sessionFormat);
-                }
-                else
-                {
-                    var providers = readers
-                        .Select(r => Normalize(r.ToSampleProvider(), targetRate, targetChannels, perTrack))
-                        .ToArray();
-                    // 绝不能设 ReadFully=true：那样 MixingSampleProvider 会把已结束的输入当静音继续填满，
-                    // 永不返回 0，落盘循环会一直写到 "WAV file too large"。默认false 才能在所有轨读完时结束。
-                    var mixer = new MixingSampleProvider(providers);
-                    WriteProvider(mixer, target, _sessionFormat);
-                }
-
-                _logms.LogMessage(
-                    $"录音文件已保存: {target}" +
-                    (attachedTracks > 0 ? "" : "（本次仅包含麦克风(本端)声音）"),
-                    _softwareName);
-            }
-            finally
-            {
-                foreach (var reader in readers) reader.Dispose();
-            }
+            MixdownService.BuildMixedFile(
+                tracks.Select(track => track.TempPath).ToList(),
+                target,
+                attachedTracks,
+                _sessionFormat,
+                _softwareName,
+                _logms);
         }
 
         /// <summary>按「保留独立录音文件」配置决定是转码留存各轨，还是清理临时轨</summary>
@@ -2960,174 +3051,69 @@ namespace CallRecording.Models
             DeleteTempTracks(session);
         }
 
-        /// <summary>
-        /// 把各条临时 WAV 转成用户选择的格式保留下来。
-        /// 只有转码成功的轨才删除临时文件：编码失败（LAME 原生库加载失败、磁盘满、目录只读、
-        /// 多声道等）时临时 wav 是唯一副本，删掉就等于把整通录音丢了。
-        /// </summary>
+        /// <summary>把采集轨转换为混音器使用的普通值条目</summary>
         private void PreserveTrackFiles(List<CaptureTrack> tracks, List<CaptureTrack> session)
         {
-            var kept = new List<string>();
-            var failed = new List<string>();
+            var entries = tracks
+                .Select(track => new MixdownTrack(track.TempPath, track.FinalPath, track.Label))
+                .ToList();
+            var allEntries = session
+                .Select(track => new MixdownTrack(track.TempPath, track.FinalPath, track.Label))
+                .ToList();
 
-            foreach (var track in tracks)
-            {
-                if (!HasAudio(track.TempPath)) continue;
-                try
-                {
-                    using (var reader = new WaveFileReader(track.TempPath))
-                    {
-                        ISampleProvider provider = reader.ToSampleProvider();
-                        // MP3 只接受 1/2 声道；保留独立文件同样要能处理 5.1/7.1 这类端点
-                        if (provider.WaveFormat.Channels > 2)
-                            provider = new DownmixSampleProvider(provider, 2);
-                        WriteProvider(provider, track.FinalPath, _sessionFormat);
-                    }
-
-                    kept.Add(Path.GetFileName(track.FinalPath));
-                    // 必须等 reader 释放后再删：Windows 上文件还被读句柄占着时删除会失败
-                    DeleteFileSafe(track.TempPath);
-                }
-                catch (Exception ex)
-                {
-                    failed.Add(track.TempPath);
-                    _logms.LogWarning(
-                        $"保留{track.Label}独立文件失败: {ex.Message}；临时文件已保留：{track.TempPath}",
-                        _softwareName);
-                }
-            }
-
-            // 没有内容（只有 WAV 头）的轨没有保留价值，直接清掉
-            foreach (var track in session)
-            {
-                if (!tracks.Contains(track)) DeleteFileSafe(track.TempPath);
-            }
-
-            if (kept.Count > 0)
-                _logms.LogMessage($"已保留独立录音文件: {string.Join(", ", kept)}", _softwareName);
-            if (failed.Count > 0)
-                _logms.LogWarning(
-                    $"有 {failed.Count} 条临时音轨转码失败，已原样保留（可手动改扩展名或用其他工具转换）：" +
-                    string.Join(", ", failed.Select(Path.GetFileName)),
-                    _softwareName);
+            MixdownService.PreserveTrackFiles(entries, allEntries, _sessionFormat, _softwareName, _logms);
         }
-
-        /// <summary>
-        /// 把任意声道数下混到 1/2 声道。5.1/7.1 扬声器、4 声道 USB 声卡、多声道麦克风阵列的
-        /// 混音格式都会超过 2 声道，而 NAudio 自带只支持 1↔2 的转换、LAME 也只接受 1/2 声道。
-        /// 这里按"所有声道取平均"下混：单声道内容被上混到中置声道时也不会丢（输出为双声道同内容）。
-        /// </summary>
-        private sealed class DownmixSampleProvider : ISampleProvider
-        {
-            private readonly ISampleProvider _source;
-            private readonly int _from;
-            private readonly int _to;
-            private float[] _sourceBuffer = Array.Empty<float>();
-
-            public DownmixSampleProvider(ISampleProvider source, int targetChannels)
-            {
-                _source = source;
-                _from = Math.Max(1, source.WaveFormat.Channels);
-                _to = Math.Max(1, Math.Min(2, targetChannels));
-                WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(source.WaveFormat.SampleRate, _to);
-            }
-
-            public WaveFormat WaveFormat { get; }
-
-            public int Read(float[] buffer, int offset, int count)
-            {
-                int frames = count / _to;
-                if (frames <= 0) return 0;
-
-                int needed = frames * _from;
-                if (_sourceBuffer.Length < needed) _sourceBuffer = new float[needed];
-
-                int read = _source.Read(_sourceBuffer, 0, needed);
-                int sourceFrames = read / _from;
-                if (sourceFrames <= 0) return 0;
-
-                for (int i = 0; i < sourceFrames; i++)
-                {
-                    int sourceBase = i * _from;
-                    float sum = 0;
-                    for (int c = 0; c < _from; c++) sum += _sourceBuffer[sourceBase + c];
-                    float value = sum / _from;
-
-                    int targetBase = offset + i * _to;
-                    for (int c = 0; c < _to; c++) buffer[targetBase + c] = value;
-                }
-
-                return sourceFrames * _to;
-            }
-        }
-
-        /// <summary>采样率/声道统一 + 音量，保证 MixingSampleProvider 各输入格式一致</summary>
-        private static ISampleProvider Normalize(ISampleProvider provider, int rate, int channels, float volume)
-        {
-            if (provider.WaveFormat.SampleRate != rate)
-                provider = new WdlResamplingSampleProvider(provider, rate);
-
-            int from = provider.WaveFormat.Channels;
-            if (from != channels)
-            {
-                if (from == 1 && channels == 2)
-                    provider = new MonoToStereoSampleProvider(provider);
-                else if (from == 2 && channels == 1)
-                    provider = new StereoToMonoSampleProvider(provider);
-                else if (from > channels)
-                    // 4/6/8 声道（5.1/7.1、多声道声卡/麦克风阵列）：平均下混。
-                    // 以前这里直接抛异常，导致整段混音失败并回退到"分别保留"。
-                    provider = new DownmixSampleProvider(provider, channels);
-                else
-                    throw new NotSupportedException($"不支持从 {from} 声道转换到 {channels} 声道");
-            }
-
-            return new VolumeSampleProvider(provider) { Volume = volume };
-        }
-
-        /// <summary>把一路音频写成最终文件：WAV 用 16bit PCM，MP3 用 LAME</summary>
-        private void WriteProvider(ISampleProvider provider, string filePath, AudioFormat format)
-        {
-            if (format == AudioFormat.WAV)
-            {
-                WaveFileWriter.CreateWaveFile16(filePath, provider);
-                return;
-            }
-
-            var pcm16 = new SampleToWaveProvider16(provider);
-            using var writer = new LameMP3FileWriter(filePath, pcm16.WaveFormat, LAMEPreset.STANDARD);
-            Pump(pcm16, writer);
-        }
-
-        /// <summary>NAudio 2.2.1 没有公开的 provider→stream 拷贝扩展，这里自己泵</summary>
-        private static void Pump(IWaveProvider source, Stream target)
-        {
-            int chunk = Math.Max(source.WaveFormat.AverageBytesPerSecond, 1);
-            var buffer = new byte[chunk];
-            int read;
-            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
-            {
-                target.Write(buffer, 0, read);
-            }
-        }
-
-        private static bool HasAudio(string? path)
-        {
-            try
-            {
-                // WAV 头部就占约 44 字节，只有头说明一个样本都没写进来
-                return !string.IsNullOrEmpty(path) && File.Exists(path) && new FileInfo(path).Length > 64;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
+        private static bool HasAudio(string? path) => MixdownService.HasAudio(path);
         /// <summary>删除这批音轨的临时 wav。只认传进来的这份快照，不看 _tracks：新会话插队时清共享列表不能把别人的清理范围一起改掉。</summary>
         private void DeleteTempTracks(List<CaptureTrack> session)
         {
             foreach (var track in session) DeleteFileSafe(track.TempPath);
+        }
+
+        /// <summary>
+        /// 收尾异常时把仍有内容的临时轨移到 Recovered 目录，而不是删除。
+        /// 录音是用户唯一不可再生的数据，编码器/磁盘/权限任何一步失败都不该把原始 WAV 一起清掉。
+        /// </summary>
+        private void QuarantineTracks(List<CaptureTrack> session, string reason)
+        {
+            try
+            {
+                string recoveredDirectory = Path.Combine(_savePath, "Recovered");
+                Directory.CreateDirectory(recoveredDirectory);
+
+                int kept = 0;
+                foreach (var track in session)
+                {
+                    if (!HasAudio(track.TempPath))
+                    {
+                        DeleteFileSafe(track.TempPath);
+                        continue;
+                    }
+
+                    string target = Path.Combine(recoveredDirectory, Path.GetFileName(track.TempPath));
+                    try
+                    {
+                        File.Move(track.TempPath, target, overwrite: true);
+                        kept++;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 移动失败也不要删：原临时轨还在，至少还能人工找回
+                        _logms.LogWarning($"保留临时音轨失败（原文件仍保留）: {track.TempPath}（{ex.Message}）", _softwareName);
+                    }
+                }
+
+                if (kept > 0)
+                {
+                    _logms.LogWarning(
+                        $"录音收尾失败，已将 {kept} 条原始音轨保留到 {recoveredDirectory}，可手动改扩展名后播放（原因: {reason}）",
+                        _softwareName);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logms.LogError($"保留原始音轨失败: {ex.Message}", _softwareName, ex);
+            }
         }
 
         private void DeleteFileSafe(string? filePath)
@@ -3362,29 +3348,12 @@ namespace CallRecording.Models
 
         private static int GetIntSetting(string key, int defaultValue)
         {
-
-            try
-            {
-                string raw = ConfigurationHelper.GetSetting(key);
-                return int.TryParse(raw, out int value) && value >= 0 ? value : defaultValue;
-            }
-            catch
-            {
-                return defaultValue;
-            }
+            return SettingsReader.GetInt(key, defaultValue);
         }
 
         private static bool GetBoolSetting(string key, bool defaultValue)
         {
-            try
-            {
-                string raw = ConfigurationHelper.GetSetting(key);
-                return bool.TryParse(raw, out bool value) ? value : defaultValue;
-            }
-            catch
-            {
-                return defaultValue;
-            }
+            return SettingsReader.GetBool(key, defaultValue);
         }
 
         /// <summary>

@@ -6,7 +6,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <UseWinUI>true</UseWinUI>
     <ApplicationIcon>src\通用软件图片.ico</ApplicationIcon>
     <IsPackable>false</IsPackable>
     <Title>通话录音助手</Title>
@@ -29,10 +28,9 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
     <PackageReference Include="Downloader" Version="3.1.2" />
-    <PackageReference Include="FlaUI.UIA3" Version="4.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="9.0.0-preview.5.24306.7" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2646-prerelease" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="NAudio.Lame" Version="2.1.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
@@ -40,6 +38,9 @@
     <PackageReference Include="NLog.Schema" Version="6.0.4"/>
     <PackageReference Include="RestSharp" Version="113.0.0" />
     <PackageReference Include="System.Drawing.Common" Version="8.0.22" />
+    <!-- Api.cs 使用 System.Management 读取硬件信息。原先靠 FlaUI 的传递依赖引入，
+         移除 FlaUI 后必须显式声明，避免构建随传递依赖变化而失败。 -->
+    <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -67,6 +68,11 @@
   <ItemGroup>
     <Compile Remove="Models\GlobalHook.cs" />
     <Compile Remove="bin\**"/>
+    <!-- 测试项目位于应用目录下，SDK 默认会把子目录 .cs 一起编进来，必须显式排除 -->
+    <Compile Remove="CallRecording.Tests\**" />
+    <Page Remove="CallRecording.Tests\**" />
+    <None Remove="CallRecording.Tests\**" />
+    <EmbeddedResource Remove="CallRecording.Tests\**" />
   </ItemGroup>
 
   <ItemGroup>

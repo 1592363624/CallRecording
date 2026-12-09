@@ -13,17 +13,35 @@ public partial class MonitoredWindow : ObservableObject
     /// <summary>窗口进程名（不含 .exe），支持 '|' 分隔多个</summary>
     [ObservableProperty]
     [JsonProperty("process")]
-    private string processName;
+    private string processName = string.Empty;
 
     /// <summary>窗口类名，支持 '|' 分隔多个</summary>
     [ObservableProperty]
     [JsonProperty("class")]
-    private string className;
+    private string className = string.Empty;
 
     /// <summary>窗口标题，支持 '|' 分隔多个</summary>
     [ObservableProperty]
     [JsonProperty("title")]
-    private string title;
+    private string title = string.Empty;
+
+    /// <summary>
+    /// 标题正则（可选）。与 Title 同时填写时两者都需命中；
+    /// 适合“语音通话”这类必须精确匹配、又不能误伤主窗口的规则。
+    /// </summary>
+    [ObservableProperty]
+    [JsonProperty("titleRegex", NullValueHandling = NullValueHandling.Ignore)]
+    private string? titleRegex;
+
+    /// <summary>标题排除正则（可选）：命中时不认作通话窗口，优先级高于其它字段</summary>
+    [ObservableProperty]
+    [JsonProperty("excludeTitleRegex", NullValueHandling = NullValueHandling.Ignore)]
+    private string? excludeTitleRegex;
+
+    /// <summary>进程完整路径包含匹配（可选）。用于区分同名进程的不同安装位置</summary>
+    [ObservableProperty]
+    [JsonProperty("processPath", NullValueHandling = NullValueHandling.Ignore)]
+    private string? processPath;
 
     /// <summary>窗口客户区宽度（短边）。为 null 表示不参与大小检测</summary>
     [ObservableProperty]
@@ -34,6 +52,26 @@ public partial class MonitoredWindow : ObservableObject
     [ObservableProperty]
     [JsonProperty("height", NullValueHandling = NullValueHandling.Ignore)]
     private int? height;
+
+    /// <summary>客户区短边最小值（可选，含）</summary>
+    [ObservableProperty]
+    [JsonProperty("minClientWidth", NullValueHandling = NullValueHandling.Ignore)]
+    private int? minClientWidth;
+
+    /// <summary>客户区短边最大值（可选，含）</summary>
+    [ObservableProperty]
+    [JsonProperty("maxClientWidth", NullValueHandling = NullValueHandling.Ignore)]
+    private int? maxClientWidth;
+
+    /// <summary>客户区长边最小值（可选，含）</summary>
+    [ObservableProperty]
+    [JsonProperty("minClientHeight", NullValueHandling = NullValueHandling.Ignore)]
+    private int? minClientHeight;
+
+    /// <summary>客户区长边最大值（可选，含）</summary>
+    [ObservableProperty]
+    [JsonProperty("maxClientHeight", NullValueHandling = NullValueHandling.Ignore)]
+    private int? maxClientHeight;
 
     /// <summary>是否启用窗口大小检测。仅当 Width/Height 都填写且本项为 true 时生效</summary>
     [ObservableProperty]

@@ -1,0 +1,310 @@
+<UserControl
+    x:Class="CallRecording.Views.SettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:assist="clr-namespace:CallRecording.Helpers"
+    xmlns:ctrl="clr-namespace:CallRecording.Controls">
+
+    <!--
+        系统配置页。事件处理器仍集中在 MainWindow（本轮只做 XAML 页面拆分，
+        避免把拖拽捕获、设备枚举等行为代码一起搬家引入回归）；MainWindow 在 Loaded 里
+        通过控件字段订阅事件。
+    -->
+    <ScrollViewer
+        Padding="{StaticResource S.Page}"
+        HorizontalScrollBarVisibility="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+            <TextBlock Style="{StaticResource PageTitle}" Text="系统配置" />
+
+            <Border Margin="0,12,0,0" Style="{StaticResource HintBar}">
+                <StackPanel Orientation="Horizontal">
+                    <ctrl:Icon
+                        Width="15"
+                        Height="15"
+                        Margin="0,1,9,0"
+                        VerticalAlignment="Top"
+                        Data="{StaticResource Icon.Info}"
+                        Foreground="{StaticResource AccentBrush}" />
+                    <TextBlock
+                        MaxWidth="820"
+                        Style="{StaticResource MetaText}"
+                        Text="正常情况由软件自动捕捉录制起止，快捷键仅用于有需求的人。「添加监控窗口」按住左键拖到目标窗口再松开即可录入，本软件自身的窗口会被自动忽略。" />
+                </StackPanel>
+            </Border>
+
+            <!-- 快捷键与路径 -->
+            <Border Margin="0,16,0,0" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="快捷键与保存位置" />
+
+                    <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="启停录制" />
+                            <TextBox
+                                x:Name="HotkeyTextBox"
+                                Width="150"
+                                HorizontalContentAlignment="Center"
+                                ToolTip="设置快捷键用于启动或停止录制（正常情况是软件自动捕捉开始和结束录制，快捷键仅用于有需求的人）"
+                                TextAlignment="Center"
+                                assist:FieldAssist.Placeholder="点击后按组合键" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Margin="0,0,14,0">
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="结束录制" />
+                            <TextBox
+                                x:Name="EndHotkeyTextBox"
+                                Width="150"
+                                HorizontalContentAlignment="Center"
+                                ToolTip="Ctrl+END 为默认的结束录制快捷键（正常情况是软件自动捕捉开始和结束录制，快捷键仅用于有需求的人）"
+                                TextAlignment="Center"
+                                assist:FieldAssist.Placeholder="点击后按组合键" />
+                        </StackPanel>
+
+                        <StackPanel
+                            Grid.Column="2"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Orientation="Horizontal">
+                            <Button
+                                x:Name="Btn_ChooseSavePath"
+                                Command="{Binding ChooseSavePathCommand}"
+                                Content="选择保存路径"
+                                ToolTip="左键: 选择录音文件保存路径。&#10;右键: 重置为软件根目录下的默认目录(Recordings/)。"
+                                assist:FieldAssist.LeadingIcon="{StaticResource Icon.Folder}" />
+                            <Button
+                                x:Name="adm"
+                                Margin="8,0,0,0"
+                                Content="添加监控窗口"
+                                Style="{StaticResource AccentButton}"
+                                ToolTip="按住左键拖动到要监控的目标窗口上，再松开按钮即可添加（点击无效）。本软件自身的窗口会被自动忽略。"
+                                assist:FieldAssist.LeadingIcon="{StaticResource Icon.Plus}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock
+                        Margin="0,10,0,0"
+                        Style="{StaticResource MetaText}"
+                        Text="{Binding RecordingSavePath, StringFormat='当前保存位置：{0}'}" />
+                </StackPanel>
+            </Border>
+
+            <!-- 开关与格式 -->
+            <Border Margin="0,14,0,0" Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="行为与格式" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <CheckBox
+                            x:Name="kjzq"
+                            Width="150"
+                            Margin="0,6,20,6"
+                            Command="{Binding StartupCommand}"
+                            Content="开机自启"
+                            Style="{StaticResource ToggleSwitch}" />
+                        <CheckBox
+                            x:Name="ysms"
+                            Width="150"
+                            Margin="0,6,20,6"
+                            Command="{Binding StealthCommand}"
+                            Content="隐身模式"
+                            Style="{StaticResource ToggleSwitch}"
+                            ToolTip="隐身模式启用时，程序在后台运行且不显示窗口和系统托盘图标。" />
+                        <CheckBox
+                            x:Name="KeepOriginalFiles"
+                            Width="200"
+                            Margin="0,6,20,6"
+                            Command="{Binding KeepOriginalFilesCommand}"
+                            Content="保留独立录音文件"
+                            Style="{StaticResource ToggleSwitch}"
+                            ToolTip="启用后，混音完成的独立录音文件（麦克风和扬声器）将不会被删除" />
+                        <CheckBox
+                            x:Name="AlternativeMic"
+                            Width="240"
+                            Margin="0,6,20,6"
+                            Content="端点丢失时改用其他录音设备"
+                            IsChecked="{Binding IsAlternativeMic, Mode=TwoWay}"
+                            Style="{StaticResource ToggleSwitch}"
+                            ToolTip="蓝牙多点耳机常见故障：手机通话结束后耳机那路麦克风端点没了，此时默认录制设备不可用。&#10;打开后，助手会改用电脑上其他还能用的麦克风继续录音（改完下一通即生效，不用重启）；关闭时只录对方声音。" />
+                        <StackPanel
+                            Margin="0,6,0,6"
+                            Orientation="Horizontal">
+                            <TextBlock
+                                Margin="0,0,9,0"
+                                VerticalAlignment="Center"
+                                FontSize="{StaticResource Font.Size.Caption}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                Text="优先录音设备" />
+                            <ComboBox
+                                x:Name="Cb_PreferredMic"
+                                Width="220"
+                                DisplayMemberPath="Display"
+                                ToolTip="指定后每通电话优先使用这台录音设备。&#10;设备暂时不在线（例如被手机占用）时会自动回退到系统默认，不会因此不录音。&#10;修改下一通生效，无需重启。" />
+                            <Button
+                                x:Name="Btn_RefreshPreferredMic"
+                                Margin="8,0,0,0"
+                                Content="刷新"
+                                ToolTip="重新扫描当前可用的录音设备（蓝牙耳机刚连回电脑时用一下）" />
+                        </StackPanel>
+                        <StackPanel
+                            Width="220"
+                            Margin="0,6,0,6"
+                            Orientation="Horizontal">
+                            <TextBlock
+                                Margin="0,0,9,0"
+                                VerticalAlignment="Center"
+                                FontSize="{StaticResource Font.Size.Caption}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                Text="音频格式" />
+                            <ComboBox
+                                x:Name="cb_AudioFormats"
+                                ItemsSource="{Binding AudioFormats}"
+                                SelectedItem="{Binding SelectedFormat}"
+                                ToolTip="★推荐★MP3格式文件小(不过录制音频效果也已经优化的其实还不错),WAV格式无损音频(文件大)">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel
+                            Margin="0,6,0,6"
+                            Orientation="Horizontal">
+                            <TextBlock
+                                Margin="0,0,9,0"
+                                VerticalAlignment="Center"
+                                FontSize="{StaticResource Font.Size.Caption}"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                Text="日志等级" />
+                            <ComboBox
+                                x:Name="Loglvl"
+                                ItemsSource="{Binding AvailableLogLevels}"
+                                SelectedItem="{Binding SelectedLogLevel, Mode=TwoWay}"
+                                ToolTip="默认就是 Info：定位录音问题需要的行（端点变化、收尾释放、补扫结果、失败时的设备清单）都是按 Info 写进日志文件的，不用调高。&#10;Off 会把日志整个关掉，排查问题时千万别设成它。&#10;Debug 只是多写全量音频设备表这类诊断，而且会真的去枚举所有端点（实测约 3 秒），时序敏感的故障建议先按 Info 复现。">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </WrapPanel>
+                    <TextBlock
+                        Margin="0,8,0,0"
+                        Style="{StaticResource MetaText}"
+                        Text="优先录音设备：指定后每通电话优先使用它；设备暂时不在线（例如正被手机占用）时自动回退到系统默认。修改下一通生效，无需重启。" />
+                </StackPanel>
+            </Border>
+
+            <!-- 监控列表 -->
+            <Grid x:Name="MonitorLstRoot" Margin="0,14,0,0">
+                <Border Style="{StaticResource Card}" Padding="16,13,16,16">
+                    <StackPanel>
+                        <Grid>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="监控列表" />
+                                <ctrl:Icon
+                                    Width="14"
+                                    Height="14"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Data="{StaticResource Icon.Monitor}"
+                                    Foreground="{StaticResource TextTertiaryBrush}"
+                                    ToolTip="每行对应一个待监控窗口；勾选「大小检测」并填写宽高后，将按尺寸过滤，避免误录主窗口" />
+                            </StackPanel>
+                            <Button
+                                HorizontalAlignment="Right"
+                                Command="{Binding DataContext.ClearMonitoredWindowsCommand, ElementName=DataGrid_MonitoredWindows}"
+                                Content="清空"
+                                Style="{StaticResource DangerButton}"
+                                ToolTip="清空整个监控列表（不可撤销）" />
+                        </Grid>
+
+                        <TextBlock
+                            Margin="0,7,0,10"
+                            Style="{StaticResource MetaText}"
+                            Text="提示: 双击单元格可直接编辑。窗口进程名/类名/标题支持用 '|' 分隔多个候选值,按模糊匹配。宽高/启用检测留空则不进行尺寸校验。" />
+
+                        <DataGrid
+                            x:Name="DataGrid_MonitoredWindows"
+                            AutoGenerateColumns="False"
+                            CanUserAddRows="False"
+                            CanUserDeleteRows="False"
+                            HeadersVisibility="Column"
+                            ItemsSource="{Binding MonitoredWindows}"
+                            MinHeight="180"
+                            SelectionMode="Single">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn
+                                    Width="150"
+                                    Binding="{Binding ProcessName, UpdateSourceTrigger=PropertyChanged}"
+                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                    Header="进程名"
+                                    ToolTipService.ToolTip="窗口所属进程名,不含 .exe,支持 '|' 分隔多个" />
+                                <DataGridTextColumn
+                                    Width="180"
+                                    Binding="{Binding ClassName, UpdateSourceTrigger=PropertyChanged}"
+                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                    Header="窗口类名"
+                                    ToolTipService.ToolTip="窗口类名,支持 '|' 分隔多个" />
+                                <DataGridTextColumn
+                                    Width="150"
+                                    Binding="{Binding Title, UpdateSourceTrigger=PropertyChanged}"
+                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                    Header="窗口标题"
+                                    ToolTipService.ToolTip="窗口标题片段,支持 '|' 分隔多个" />
+                                <DataGridTextColumn
+                                    Width="56"
+                                    Binding="{Binding Width, UpdateSourceTrigger=LostFocus, TargetNullValue=''}"
+                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                    Header="宽" />
+                                <DataGridTextColumn
+                                    Width="56"
+                                    Binding="{Binding Height, UpdateSourceTrigger=LostFocus, TargetNullValue=''}"
+                                    EditingElementStyle="{StaticResource GridEditBox}"
+                                    Header="高" />
+                                <DataGridCheckBoxColumn
+                                    Width="82"
+                                    Binding="{Binding SizeCheckEnabled, UpdateSourceTrigger=PropertyChanged}"
+                                    EditingElementStyle="{StaticResource GridEditCheck}"
+                                    ElementStyle="{StaticResource GridEditCheck}"
+                                    Header="大小检测"
+                                    ToolTipService.ToolTip="勾选且宽高都填写后,会按客户区尺寸过滤,避免误录主窗口" />
+                                <DataGridTemplateColumn
+                                    Width="72"
+                                    Header="操作">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button
+                                                Margin="4,0"
+                                                Command="{Binding DataContext.RemoveMonitoredWindowCommand, ElementName=DataGrid_MonitoredWindows}"
+                                                CommandParameter="{Binding}"
+                                                Content="删除"
+                                                Style="{StaticResource DangerButton}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- 保留：入口仍是 Collapsed，功能未开发完成；改由左侧「录音文件」页承载 -->
+            <Button
+                x:Name="Button_OpenAudioManager"
+                Margin="0,14,0,0"
+                HorizontalAlignment="Left"
+                Command="{Binding OpenAudioManagerCommand}"
+                Content="以独立窗口打开音频管理"
+                ToolTip="管理录音文件(不建议使用该功能,未开发完成)"
+                Visibility="Collapsed" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

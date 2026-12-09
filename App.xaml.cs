@@ -1,11 +1,14 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using CallRecording.Models;
 using CallRecording.Services;
+using CallRecording.ViewModels;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using MySharedProject;
 using MySharedProject.Model;
 using MySharedProject.Model.MyAuth;
@@ -26,7 +29,14 @@ public partial class App : Application
     [ObservableProperty] private string onlineStatusToolTip = "离线";
 
     string? reftoken;
-    public IConfiguration Configuration { get; private set; }
+    public IConfiguration Configuration { get; private set; } = null!;
+
+    /// <summary>
+    /// 应用组合根。所有服务在这里注册一次，窗口/ViewModel 通过它取依赖，
+    /// 不再各自 new 一套日志、录音、托盘服务。
+    /// </summary>
+    public IServiceProvider Services { get; private set; } = null!;
+
     private static readonly Logger logger = LogManager.GetCurrentClassLogger();
 
     // 在线状态灯用的画刷。心跳循环跑在工作线程上，而未冻结的 Freezable 有线程亲和性、
@@ -91,6 +101,12 @@ public partial class App : Application
             Environment.Exit(0);
         }
 
+        // 配置文件位置不再固定到 C:\Shell：优先环境变量，其次便携模式（exe 同目录 portable.flag），
+        // 最后落到当前用户的 %LocalAppData%\CallRecording，避免普通用户没有 C 盘根目录写权限。
+        string configPath = ResolveConfigPath();
+        DataSource.Configurationfilepath = configPath;
+        ConfigurationHelper.ConfigurePath(configPath);
+
         //释放appsettings.json配置文件
         Utils.EnsureAppSettingsFile();
         //初始化配置文件&补充新增配置项
@@ -101,16 +117,77 @@ public partial class App : Application
 
         GetSysInfo();
 
+        // 配置初始化完成后再建服务图：RecordingService 构造时就要读保存目录/格式
+        Services = BuildServices();
+
         if (ConfigurationHelper.GetSetting("Is_Rge") != "YYY")
         {
             await loadConfiguration();
         }
 
         Login();
-
-        //可以屏蔽这段正常运行 因为是用的共享项目的代码
     }
 
+    /// <summary>
+    /// 组合根注册。顺序很重要：Logms 先建，其它服务都复用它；
+    /// 服务本身不在这里启动业务，只完成构造。
+    /// </summary>
+    private IServiceProvider BuildServices()
+    {
+        var logs = new ObservableCollection<string>();
+        int maxLogLines = int.TryParse(ConfigurationHelper.GetSetting("界面日志最大条数"), out int configured)
+                          && configured > 0
+            ? configured
+            : 2000;
+
+        var services = new ServiceCollection();
+        services.AddSingleton(logs);
+        services.AddSingleton(new Logms(logs, maxLogLines));
+        services.AddSingleton<AppState>();
+        services.AddSingleton<IDialogService, WpfDialogService>();
+        services.AddSingleton<GlobalMVVM>();
+        services.AddSingleton<DiagnosticBundleService>();
+        services.AddSingleton<RecordingRetentionService>();
+        services.AddSingleton<TrayIconManager>();
+        services.AddSingleton<RecordingService>();
+        services.AddSingleton<HotkeyService>();
+        services.AddSingleton<MainViewModel>();
+        return services.BuildServiceProvider();
+    }
+
+
+    /// <summary>
+    /// 解析配置文件位置，并做一次旧路径迁移。
+    /// 具体规则在 <see cref="ConfigPathResolver"/>，这里只负责记录迁移结果。
+    /// </summary>
+    private static string ResolveConfigPath()
+    {
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localAppData)) localAppData = AppDomain.CurrentDomain.BaseDirectory;
+
+        ConfigPathResolver.Resolution resolution = ConfigPathResolver.Resolve(
+            Environment.GetEnvironmentVariable("CALLRECORDING_CONFIG"),
+            AppDomain.CurrentDomain.BaseDirectory,
+            localAppData);
+
+        if (resolution.Migrated)
+        {
+            logger.Info($"已将旧配置迁移到 {resolution.ConfigPath}");
+        }
+        else if (!string.IsNullOrEmpty(resolution.MigrationError))
+        {
+            logger.Warn($"迁移旧配置失败（继续使用新位置）: {resolution.MigrationError}");
+        }
+
+        return resolution.ConfigPath;
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        // 组合根统一释放单例；各服务自身也有 _disposed 守卫，重复 Dispose 安全
+        (Services as IDisposable)?.Dispose();
+        base.OnExit(e);
+    }
 
     private void GetSysInfo()
     {
@@ -122,6 +199,7 @@ public partial class App : Application
 
     private async void Login()
     {
+        AppState appState = Services.GetRequiredService<AppState>();
         try
         {
             string msg =
@@ -138,12 +216,12 @@ public partial class App : Application
                     while (true)
                     {
                         string msg = Heart.SoftHeart(reftoken);
-                        if (msg == "心跳成功" && !GlobalsVariables.是否有新版本)
+                        if (msg == "心跳成功" && !appState.HasNewVersion)
                         {
                             OnlineStatusColor = _statusOnlineBrush;
                             OnlineStatusToolTip = "运行正常";
                         }
-                        else if (GlobalsVariables.是否有新版本)
+                        else if (appState.HasNewVersion)
                         {
                             OnlineStatusColor = _statusUpdateBrush;
                             OnlineStatusToolTip = "有新版本";

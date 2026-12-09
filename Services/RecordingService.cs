@@ -33,7 +33,8 @@ public class RecordingService : IDisposable
     public const string PolicyAuto = "自动";
 
     private readonly Logms _logms;
-    private Recorder _recorder;
+    private readonly AppState _appState;
+    private Recorder _recorder = null!;
     private string _recordingSavePath = "";
     private AudioFormat _selectedFormat;
     private bool _disposed = false;
@@ -51,10 +52,10 @@ public class RecordingService : IDisposable
     /// <summary>已经收到过停止请求：停止之后到真正收尾完成之间，不能再被当成"还在录音"重复停止</summary>
     private volatile bool _stopRequested;
 
-    public event EventHandler RecordingStarted;
-    public event EventHandler RecordingStopped;
-    public event EventHandler RecordingPaused;
-    public event EventHandler RecordingResumed;
+    public event EventHandler? RecordingStarted;
+    public event EventHandler? RecordingStopped;
+    public event EventHandler? RecordingPaused;
+    public event EventHandler? RecordingResumed;
 
     /// <summary>录音过程中的降级提示（例如已只录到本端声音），用于通知用户</summary>
     public event EventHandler<string>? RecordingDegraded;
@@ -71,18 +72,87 @@ public class RecordingService : IDisposable
     /// <summary>同一次收尾里几路都超时也只说一次，别连着弹三四条通知</summary>
     private long _lastEndpointHeldHintAtTicks;
 
-    public RecordingService(Logms logms)
+    public RecordingService(Logms logms, AppState appState)
     {
         _logms = logms;
+        _appState = appState;
         // 顺序很重要：先读配置，再用读到的输出格式构造采集器
         LoadSettings();
         InitializeRecorder();
         StartEndpointWatch();
+        CleanupStaleTempFiles();
+    }
+
+    /// <summary>
+    /// 启动时清理崩溃/强杀留下的临时音轨。
+    /// 正常收尾会删掉 .tmp 里的文件；进程被强杀时来不及删，长期运行会越积越多。
+    /// 只删超过配置「临时文件保留天数」的文件，给排查现场留出时间。
+    /// </summary>
+    private void CleanupStaleTempFiles()
+    {
+        int days = GetIntSetting("临时文件保留天数", 3);
+        if (days <= 0) return;
+
+        string savePath = _recordingSavePath;
+        _ = Task.Run(() =>
+        {
+            int deleted = 0;
+            try
+            {
+                DateTime cutoff = DateTime.UtcNow.AddDays(-days);
+                string tempRoot = System.IO.Path.Combine(savePath, ".tmp");
+
+                if (System.IO.Directory.Exists(tempRoot))
+                {
+                    foreach (string file in System.IO.Directory.EnumerateFiles(
+                                 tempRoot, "*.tmp.wav", System.IO.SearchOption.AllDirectories))
+                    {
+                        try
+                        {
+                            if (System.IO.File.GetLastWriteTimeUtc(file) >= cutoff) continue;
+                            System.IO.File.Delete(file);
+                            deleted++;
+                        }
+                        catch
+                        {
+                            // 单个文件删不掉不影响其他清理
+                        }
+                    }
+                }
+
+                // 兼容旧版本：临时轨曾经直接落在输出根目录
+                if (System.IO.Directory.Exists(savePath))
+                {
+                    foreach (string file in System.IO.Directory.EnumerateFiles(
+                                 savePath, "*.tmp.wav", System.IO.SearchOption.TopDirectoryOnly))
+                    {
+                        try
+                        {
+                            if (System.IO.File.GetLastWriteTimeUtc(file) >= cutoff) continue;
+                            System.IO.File.Delete(file);
+                            deleted++;
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+
+                if (deleted > 0)
+                {
+                    _logms.LogDetail($"启动清理: 已删除 {deleted} 个超过 {days} 天的残留临时音轨", "录音服务");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logms.LogWarning($"清理残留临时音轨失败(不影响录音): {ex.Message}", "录音服务");
+            }
+        });
     }
 
     private void InitializeRecorder()
     {
-        _recorder = new Recorder(_logms, _selectedFormat, RunDeviceWork);
+        _recorder = new Recorder(_logms, _selectedFormat, _appState, RunDeviceWork);
         _recorder.RecordingStopped += OnRecorderStopped;
         // 采到 0 字节走同一条用户可见通道：现场最怕的不是录坏，而是"说在录其实什么都没录到"
         _recorder.NoAudioDataDetected += OnNoAudioData;
@@ -801,33 +871,36 @@ public class RecordingService : IDisposable
 
     private static int GetIntSetting(string key, int defaultValue)
     {
-        try
-        {
-            string raw = ConfigurationHelper.GetSetting(key);
-            return int.TryParse(raw, out int value) && value >= 0 ? value : defaultValue;
-        }
-        catch
-        {
-            return defaultValue;
-        }
+        return SettingsReader.GetInt(key, defaultValue);
     }
 
     private static bool GetBoolSetting(string key, bool defaultValue)
     {
-        try
-        {
-            string raw = ConfigurationHelper.GetSetting(key);
-            return bool.TryParse(raw, out bool value) ? value : defaultValue;
-        }
-        catch
-        {
-            return defaultValue;
-        }
+        return SettingsReader.GetBool(key, defaultValue);
     }
 
     private void OnRecorderStopped(object? sender, EventArgs e)
     {
         RecordingStopped?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 程序退出前调用：取消待启动任务、停止当前录音，并等待收尾（混音/转码）完成。
+    /// 返回 false 表示在超时时间内没等到，调用方应提示用户后再决定是否强制退出。
+    /// </summary>
+    public async Task<bool> ShutdownAsync(TimeSpan timeout)
+    {
+        CancelPendingStart("程序退出");
+
+        Recorder? recorder = _recorder;
+        if (recorder == null) return true;
+
+        if (recorder.IsRecording() || recorder.IsBeginningSession || recorder.IsStoppingPreviousSession)
+        {
+            recorder.StopRecording();
+        }
+
+        return await recorder.WaitForFinalizeAsync(timeout).ConfigureAwait(false);
     }
 
     public void Dispose()

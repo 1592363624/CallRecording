@@ -1,6 +1,9 @@
+using System.Windows;
 using System.Windows.Controls;
 using CallRecording.Models;
+using CallRecording.Services;
 using CallRecording.ViewModels;
+using Microsoft.Extensions.DependencyInjection;
 using NLog;
 
 namespace CallRecording.Views;
@@ -35,11 +38,13 @@ public partial class MainWindow
 
         try
         {
-            // 复用主窗口那个 Logms，文件操作的记录才会出现在「录制中心」的同一份日志里。
-            // 正常流程下 Loaded 已经建好 MainViewModel；兜底 new 一个只为了不让导航卡死。
-            Logms? log = MainViewModel.Log;
-            log ??= new Logms();
-            AudioManagerHost.Content = new AudioManagerView { DataContext = new AudioManagerViewModel(log) };
+            // 复用组合根里的单例 Logms，文件操作的记录才会出现在「录制中心」的同一份日志里。
+            Logms log = ((App)Application.Current).Services.GetRequiredService<Logms>();
+            IDialogService dialogs = ((App)Application.Current).Services.GetRequiredService<IDialogService>();
+            AudioManagerHost.Content = new AudioManagerView
+            {
+                DataContext = new AudioManagerViewModel(log, dialogs)
+            };
             _audioManagerLoaded = true;
         }
         catch (Exception ex)

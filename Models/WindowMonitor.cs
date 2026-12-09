@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using CallRecording.Interop;
 using CallRecording.Models;
 using NLog;
 
@@ -28,11 +29,11 @@ namespace CallRecording.Services
         [DllImport("user32.dll")]
         private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
 
-        [DllImport("user32.dll")]
-        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+        public static int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount)
+            => NativeMethods.GetClassName(hWnd, lpClassName, nMaxCount);
 
-        [DllImport("user32.dll")]
-        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        public static uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId)
+            => NativeMethods.GetWindowThreadProcessId(hWnd, out lpdwProcessId);
 
         const uint EVENT_OBJECT_CREATE = 0x8000;
         const uint EVENT_OBJECT_DESTROY = 0x8001;
@@ -55,8 +56,14 @@ namespace CallRecording.Services
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _workerTask;
 
+        /// <summary>
+        /// 事件到达信号。旧实现用 Thread.Sleep(10) 轮询队列，空闲时每秒唤醒 100 次；
+        /// 现在没有事件就阻塞等待，事件到达立刻唤醒。
+        /// </summary>
+        private readonly SemaphoreSlim _eventSignal = new(0, int.MaxValue);
+
         public WindowMonitor(List<string> targetClassNames, List<string> targetProcessNames,
-            List<string> targetTitles = null)
+            List<string>? targetTitles = null)
         {
             TargetClassNames = targetClassNames ?? new List<string>();
             TargetProcessNames = targetProcessNames ?? new List<string>();
@@ -77,8 +84,15 @@ namespace CallRecording.Services
             // 忽略非窗口对象
             if (idObject != OBJID_WINDOW && idObject != CHILDID_SELF) return;
 
-            // 入队，后台线程处理
+            // 入队并唤醒工作线程；Dispose 后回调可能还会来一次，释放已释放的信号量不能抛出到系统回调线程
             _eventQueue.Enqueue(new WindowEventInfo(hwnd, eventType));
+            try
+            {
+                _eventSignal.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
 
         private readonly ConcurrentDictionary<IntPtr, DateTime> _lastEventTimes = new();
@@ -100,17 +114,33 @@ namespace CallRecording.Services
             }
         }
 
+        /// <summary>
+        /// 是否把窗口标题写入日志。窗口标题经常包含聊天对象、文档名等隐私信息，
+        /// 默认只记录进程名/类名；排查窗口识别问题时可在配置里临时打开「日志记录窗口标题」。
+        /// </summary>
+        private static bool ShouldLogWindowTitles()
+        {
+            try
+            {
+                string raw = MySharedProject.Model.ConfigurationHelper.GetSetting("日志记录窗口标题");
+                return bool.TryParse(raw, out bool enabled) && enabled;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>按配置决定是否脱敏窗口标题</summary>
+        public static string SafeTitle(string? title)
+        {
+            if (string.IsNullOrEmpty(title)) return string.Empty;
+            return ShouldLogWindowTitles() ? title : "<已脱敏>";
+        }
+
         // PID 缓存：PID -> (ProcessName, ExpireTime)
         private readonly ConcurrentDictionary<uint, (string Name, DateTime ExpireTime)> _processCache = new();
         private readonly TimeSpan _cacheDuration = TimeSpan.FromSeconds(30);
-
-        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool IsWindowVisible(IntPtr hWnd);
 
         /// <summary>
         /// 逐个回调当前可见的顶层窗口，返回 false 提前结束枚举。
@@ -121,11 +151,11 @@ namespace CallRecording.Services
             if (visit == null) return;
             try
             {
-                EnumWindows((hwnd, _) =>
+                NativeMethods.EnumWindows((hwnd, _) =>
                 {
                     try
                     {
-                        if (!IsWindowVisible(hwnd)) return true;
+                        if (!NativeMethods.IsWindowVisible(hwnd)) return true;
                         return visit(hwnd);
                     }
                     catch
@@ -157,6 +187,10 @@ namespace CallRecording.Services
         {
             if (hwnd == IntPtr.Zero) return;
             _acceptedCallWindows[hwnd] = description ?? "";
+            // 同时进入“可上报销毁”的表：CREATE/SHOW 阶段不再把每个候选窗口都记进来，
+            // 否则开启全量扫描时，任意窗口关闭都会触发一次停止录音。
+            _matchedWindows[hwnd] = description ?? "";
+            _lastEventTimes[hwnd] = DateTime.UtcNow;
             // 记"第一次被认可于哪一刻"，且只允许往更早走：
             // 微信主窗口在通话中途被用户点到前台时会再次上报 SHOW、再次走认可，
             // 若时刻被刷新，它就又拿到"比这一通的通话窗口更晚"的资格，否决权原地复活。
@@ -310,10 +344,6 @@ namespace CallRecording.Services
             return false;
         }
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool IsWindow(IntPtr hWnd);
-
         /// <summary>
         /// 句柄现在是否还是一个"看得见"的窗口。隐藏中的窗口 IsWindow 仍为真（最小化仍算可见，
         /// 所以通话窗口被最小化不会被误判成结束）。
@@ -323,7 +353,7 @@ namespace CallRecording.Services
             if (hwnd == IntPtr.Zero) return false;
             try
             {
-                return IsWindowVisible(hwnd) && IsWindow(hwnd);
+                return NativeMethods.IsWindowVisible(hwnd) && NativeMethods.IsWindow(hwnd);
             }
             catch
             {
@@ -337,7 +367,7 @@ namespace CallRecording.Services
             if (hwnd == IntPtr.Zero) return false;
             try
             {
-                return IsWindow(hwnd);
+                return NativeMethods.IsWindow(hwnd);
             }
             catch
             {
@@ -363,7 +393,7 @@ namespace CallRecording.Services
                     try
                     {
                         GetWindowThreadProcessId(evt.Hwnd, out uint pid);
-                        string processName = GetProcessName(pid);
+                        string? processName = GetProcessName(pid);
 
                         if (string.IsNullOrEmpty(processName))
                         {
@@ -373,7 +403,7 @@ namespace CallRecording.Services
                             if ((evt.EventType == EVENT_OBJECT_DESTROY || evt.EventType == EVENT_OBJECT_HIDE)
                                 && _matchedWindows.TryRemove(evt.Hwnd, out string? goneTitle))
                             {
-                                logger.Info($"窗口销毁(进程已退出): {goneTitle}");
+                                logger.Info($"窗口销毁(进程已退出): {SafeTitle(goneTitle)}");
                                 RaiseDestroyed(evt.Hwnd);
                             }
 
@@ -391,12 +421,14 @@ namespace CallRecording.Services
                         bool gone = evt.EventType == EVENT_OBJECT_DESTROY || evt.EventType == EVENT_OBJECT_HIDE;
                         if (gone && _matchedWindows.TryRemove(evt.Hwnd, out string? knownTitle))
                         {
-                            logger.Info($"窗口销毁: {processName}, {windowTitle} ({knownTitle})");
+                            logger.Info($"窗口销毁: {processName}, {SafeTitle(windowTitle)} ({SafeTitle(knownTitle)})");
                             RaiseDestroyed(evt.Hwnd);
                             continue;
                         }
 
-                        logger.Info($"检测到窗口事件(所有事件): {processName}, {windowTitle}, {className}");
+                        // 系统级窗口事件非常密集（拖动、弹窗、输入法候选框都会触发），
+                        // 默认只写 Debug；原先按 Info 记录每个窗口的标题，日志量大的同时也收集了不必要的隐私信息。
+                        logger.Debug($"窗口事件: {processName}, {className}, 标题={SafeTitle(windowTitle)}");
 
                         // 验证获取的窗口信息
                         string classNameStr = className.ToString().Trim();
@@ -444,15 +476,17 @@ namespace CallRecording.Services
                         {
                             if (evt.EventType == EVENT_OBJECT_CREATE || evt.EventType == EVENT_OBJECT_SHOW)
                             {
-                                logger.Info($"窗口创建: {processName}, {windowTitle}");
-                                _matchedWindows[evt.Hwnd] = $"{processName} | {windowTitle}";
+                                // 这里只上报候选窗口，是否“认作通话窗口”由服务层决定；
+                                // 不能在钩子层就把每个候选写进 _matchedWindows，否则全量扫描模式下
+                                // 任意窗口关闭都会被当成通话结束。
+                                logger.Debug($"窗口创建: {processName}, {SafeTitle(windowTitle)}");
                                 WindowCreated?.Invoke(this, evt.Hwnd);
                             }
                             else if (evt.EventType == EVENT_OBJECT_DESTROY || evt.EventType == EVENT_OBJECT_HIDE)
                             {
-                                logger.Info($"窗口销毁: {processName}, {windowTitle}");
-                                _matchedWindows.TryRemove(evt.Hwnd, out _);
-                                WindowDestroyed?.Invoke(this, evt.Hwnd);
+                                // 没在 _matchedWindows 里的窗口从未被服务层认可过（例如快速弹出的
+                                // 输入法候选框），它的关闭绝不能触发“通话结束”收尾。
+                                logger.Debug($"未跟踪窗口销毁: {processName}, {SafeTitle(windowTitle)}");
                             }
                         });
                     }
@@ -467,7 +501,19 @@ namespace CallRecording.Services
                     }
                 }
 
-                Thread.Sleep(10);
+                // 没有新事件时阻塞等待（最多 500ms 醒一次做缓存清理），不再 10ms 空转
+                try
+                {
+                    _eventSignal.Wait(500, _cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
             }
         }
 
@@ -479,7 +525,7 @@ namespace CallRecording.Services
             dispatcher.InvokeAsync(() => WindowDestroyed?.Invoke(this, hwnd));
         }
 
-        private string GetProcessName(uint pid)
+        private string? GetProcessName(uint pid)
         {
             var now = DateTime.UtcNow;
             if (_processCache.TryGetValue(pid, out var cached) && cached.ExpireTime > now)
@@ -537,6 +583,7 @@ namespace CallRecording.Services
             }
 
             _cts.Dispose();
+            _eventSignal.Dispose();
             UnhookWinEvent(hWinEventHook);
         }
     }

@@ -10,21 +10,24 @@ using System.Windows.Controls;
 using System.Windows.Forms;
 using System.Windows.Input;
 using System.Windows.Navigation;
+using CallRecording.Interop;
 using CallRecording.Models;
 using CallRecording.Services;
 using CallRecording.ViewModels;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Toolkit.Uwp.Notifications;
 using MySharedProject;
 using MySharedProject.Model;
-using MySharedProject.Model.Download;
-using MySharedProject.Model.MyAuth;
 using MySharedProject.Utiles;
-using MySharedProject.ViewModels.MyAuth;
-using Newtonsoft.Json;
 using NLog;
 using Application = System.Windows.Application;
+using CheckBox = System.Windows.Controls.CheckBox;
 using Clipboard = System.Windows.Clipboard;
+using ComboBox = System.Windows.Controls.ComboBox;
 using Control = System.Windows.Forms.Control;
+using DataGrid = System.Windows.Controls.DataGrid;
+using ListBox = System.Windows.Controls.ListBox;
+using TextBox = System.Windows.Controls.TextBox;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MessageBox = System.Windows.MessageBox;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
@@ -36,9 +39,20 @@ public partial class MainWindow
 {
     private static readonly Logger logger = LogManager.GetCurrentClassLogger();
 
-    // GlobalMVVM gmvvm = new GlobalMVVM();
     private bool isDragging;
     private MarkerWindow? markerWindow;
+
+    // 页面拆分后控件位于 SettingsView 内；这里保留同名字段入口，避免把设备枚举/拖拽逻辑
+    // 一次性搬进新类带来回归。事件在构造函数里统一订阅到 MainWindow 现有处理器。
+    private TextBox HotkeyTextBox => SettingsPage.HotkeyTextBox;
+    private TextBox EndHotkeyTextBox => SettingsPage.EndHotkeyTextBox;
+    private CheckBox kjzq => SettingsPage.kjzq;
+    private CheckBox ysms => SettingsPage.ysms;
+    private CheckBox KeepOriginalFiles => SettingsPage.KeepOriginalFiles;
+    private ComboBox Cb_PreferredMic => SettingsPage.Cb_PreferredMic;
+    private DataGrid DataGrid_MonitoredWindows => SettingsPage.DataGrid_MonitoredWindows;
+    private ListBox ListBox_rz => RecordPage.ListBox_rz;
+    private TextBlock text_updateLog => NoticePage.text_updateLog;
 
     public MainWindow()
     {
@@ -49,19 +63,37 @@ public partial class MainWindow
         WindowState = WindowState.Minimized;
 
         Closing += MainWindow_Closing;
+
+        // SettingsView 的控件在 InitializeComponent 后已存在；事件统一在窗口侧订阅
+        SettingsPage.HotkeyTextBox.PreviewKeyDown += HotkeyTextBox_PreviewKeyDown;
+        SettingsPage.EndHotkeyTextBox.PreviewKeyDown += EndHotkeyTextBox_PreviewKeyDown;
+        SettingsPage.Btn_ChooseSavePath.MouseRightButtonDown += Btn_ChooseSavePath_MouseRightButtonDown;
+        SettingsPage.adm.PreviewMouseLeftButtonDown += adm_MouseLeftButtonDown;
+        SettingsPage.adm.PreviewMouseLeftButtonUp += adm_MouseLeftButtonUp;
+        SettingsPage.adm.PreviewMouseMove += adm_MouseMove;
+        SettingsPage.adm.PreviewMouseRightButtonDown += adm_MouseRightButtonDown;
+        SettingsPage.Cb_PreferredMic.SelectionChanged += Cb_PreferredMic_OnSelectionChanged;
+        SettingsPage.Btn_RefreshPreferredMic.Click += Btn_RefreshPreferredMic_Click;
+
+        RecordPage.ListBox_rz.MouseDoubleClick += ListBox_rz_MouseDoubleClick;
+        // CommandBindings 必须在控件侧注册：放到 Window.CommandBindings 会在 XAML 解析阶段
+        // 提前询问 CanExecute，那时 ListBox 字段还是 null。
+        RecordPage.ListBox_rz.CommandBindings.Add(new CommandBinding(
+            ApplicationCommands.Copy, CopyCommand_Executed, CopyCommand_CanExecute));
+        AboutPage.IssueLink.RequestNavigate += Hyperlink_RequestNavigate;
         // 订阅启动事件
         Loaded += (sender, e) =>
         {
-            // 创建主视图模型
-            var mainViewModel = new MainViewModel();
+            // 从组合根取单例：日志、录音、托盘、热键服务在应用启动时已经注册
+            var mainViewModel = ((App)Application.Current).Services.GetRequiredService<MainViewModel>();
+            var globalVm = ((App)Application.Current).Services.GetRequiredService<GlobalMVVM>();
             var app = App.Current;
             // 设置主窗口的数据上下文
             //Bottom_information_bar.DataContext = app;
             Onlineidentification.DataContext = app;
-            Diskoccupancyinformation.DataContext = DataSource.gbmvvm;
-            Button_OpenAudioManager.DataContext = mainViewModel;
-            Loglvl.DataContext = mainViewModel;
-            DataGrid_MonitoredWindows.DataContext = DataSource.gbmvvm;
+            Diskoccupancyinformation.DataContext = globalVm;
+            // 配置页内部控件：DataGrid 绑 GlobalMVVM，其余控件跟随主窗口 DataContext
+            SettingsPage.DataGrid_MonitoredWindows.DataContext = globalVm;
             DataContext = mainViewModel;
 
             //初始化默认数据
@@ -81,15 +113,6 @@ public partial class MainWindow
             bool.TryParse(ConfigurationHelper.GetSetting("保留独立录音文件"), out bool isKeepOriginalFiles);
             KeepOriginalFiles.IsChecked = isKeepOriginalFiles;
 
-            // 初始化更新模块 ComboBox 默认选项
-            var module = ConfigurationHelper.GetSetting("更新模块");
-            if (string.IsNullOrWhiteSpace(module) || module == "NULL")
-            {
-                module = "GitHub";
-            }
-            Cb_UpdateModule.SelectedIndex =
-                string.Equals(module, "Legacy", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-
             // 初始化「优先录音设备」下拉；之后每次切到系统配置页或点“刷新”都会重新扫描
             RefreshPreferredMicOptions();
         };
@@ -104,22 +127,7 @@ public partial class MainWindow
                 // 使用 TryGetValue 方法获取 'action' 参数
                 if (args.TryGetValue("action", out string actionValue))
                 {
-                    if (actionValue == "ConfirmUpdate")
-                    {
-                        // 执行确认操作的逻辑
-                        // 打开日志窗口和 URL 的操作
-                        Application.Current.Dispatcher.Invoke(() =>
-                        {
-                            UpdateLog updateLogWindow = new UpdateLog();
-                            updateLogWindow.Show();
-                            Process.Start(new ProcessStartInfo
-                            {
-                                FileName = "https://github.com/1592363624/CallRecording/releases",
-                                UseShellExecute = true
-                            });
-                        });
-                    }
-                    else if (actionValue == "ConfirmGitHubUpdate")
+                    if (actionValue == "ConfirmGitHubUpdate")
                     {
                         // 新模块（GitHub Releases）触发的更新通知：打开对应 release 的页面
                         Application.Current.Dispatcher.Invoke(() =>
@@ -169,42 +177,16 @@ public partial class MainWindow
         NotificationService.ShowNotification(title, message);
     }
 
-    // 获取窗口句柄
-    [DllImport("user32.dll")]
-    private static extern IntPtr WindowFromPoint(Point p);
-
-    // 获取窗口类名
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
-
-    // 获取窗口进程ID
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-
-    // 获取窗口标题
-    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-
-    //检测更新 - 调度方法：根据配置选择使用新的 GitHub 模块还是旧的 Legacy 模块
+    /// <summary>
+    /// 检测更新。统一走 GitHub Releases：只比对版本、展示更新说明并跳转下载页，
+    /// 不再自动下载/解压/替换进程。自动更新需要可校验的包与回滚机制，
+    /// 在补齐 SHA256/签名之前，让用户从 release 页面手动安装是更安全的默认路径。
+    /// </summary>
     private async Task CheckUpdate()
     {
         try
         {
-            // 读取当前使用的更新模块；默认 GitHub
-            string module = ConfigurationHelper.GetSetting("更新模块");
-            if (string.IsNullOrWhiteSpace(module) || module == "NULL")
-            {
-                module = "GitHub";
-            }
-
-            if (string.Equals(module, "Legacy", StringComparison.OrdinalIgnoreCase))
-            {
-                await CheckUpdateLegacy();
-            }
-            else
-            {
-                await CheckUpdateGitHub();
-            }
+            await CheckUpdateGitHub();
         }
         catch (Exception e)
         {
@@ -212,67 +194,7 @@ public partial class MainWindow
         }
     }
 
-    // 检测更新 - 旧模块（52shell 后端，含自动下载安装逻辑）
-    private async Task CheckUpdateLegacy()
-    {
-        try
-        {
-            string? latestVersion = Soft.GetNewVersion();
-            // 获取更新日志列表，并取第一个元素的版本号
-            var NewVersion = JsonConvert.DeserializeObject<ApiResponse>(latestVersion);
-            var latestVer = NewVersion?.result?.list?[0].ver;
-            var status = NewVersion?.result?.list?[0].status;
-            if (status == "0")
-            {
-                // 将版本号转换为Version对象进行处理
-                if (!string.IsNullOrEmpty(latestVer) && Version.TryParse(latestVer, out Version? version))
-                {
-                    int build = version.Build > 0 ? version.Build - 1 : 0;
-                    version = new Version(version.Major, version.Minor, build);
-                    latestVer = version.ToString();
-                }
-            }
-
-            string? UpdateLog = Web.GetUpdateLog(DataSource.Skey);
-            text_updateLog.Text = "\n" + UpdateLog + "\n";
-            Assembly assembly = Assembly.GetExecutingAssembly();
-            FileVersionInfo fileVersionInfo = FileVersionInfo.GetVersionInfo(assembly.Location);
-            // 用索引器而不是 Resources.Add：Add 遇到同名 key 会抛 ArgumentException，
-            // 而这里的外层 catch 只 Debug.WriteLine，异常被吞掉后标题栏就永远停在无版本号的兜底文案上。
-            Resources["WindowTitle"] = "通话录音助手 v" + fileVersionInfo.FileVersion;
-
-            if (Version.Parse(latestVer) > Version.Parse(fileVersionInfo.FileVersion))
-            {
-                try
-                {
-                    GlobalsVariables.是否有新版本 = true;
-
-                    new ToastContentBuilder()
-                        .AddText("检测到有新版本")
-                        // .AddInlineImage(new Uri(FileUtil.当前文件目录 + "Assets/icons/安全.png"))
-                        .AddButton(new ToastButton()
-                            .SetContent("查看更新日志")
-                            .AddArgument("action", "ConfirmUpdate")) // 传递参数
-                        .AddButton(new ToastButtonDismiss("取消")) // 取消按钮
-                        .Show();
-
-                    //开始下载更新文件
-                    await StartUpdata();
-                }
-                catch (Exception e)
-                {
-                    Debug.WriteLine("Toast 显示失败: " + e.Message);
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            Debug.WriteLine(e);
-            throw;
-        }
-    }
-
-    // 检测更新 - 新模块（GitHub Releases）：仅比对版本+弹出通知跳转，不做自动下载安装
+    // 检测更新 - GitHub Releases：比对版本 + 弹出通知跳转，不做自动下载安装
     private async Task CheckUpdateGitHub()
     {
         try
@@ -291,8 +213,7 @@ public partial class MainWindow
                 text_updateLog.Text =
                     "\n未能从 GitHub 获取最新版本信息（所有镜像源都失败了）。\n" +
                     "可能原因：网络受限 / DNS 污染 / 防火墙拦截。\n" +
-                    "临时方案：在「关于软件」中切到 Legacy 模块。\n" +
-                    "长期方案：在 appsettings.json 的 \"GitHub镜像\" 配置项里填上可用的镜像 URL（多个用 | 分隔）。\n";
+                    "可在 appsettings.json 的 \"GitHub镜像\" 配置项里填上可用的镜像 URL（多个用 | 分隔）。\n";
                 logger.Warn("[CheckUpdateGitHub] 获取最新 release 失败（所有源都失败）");
                 return;
             }
@@ -313,7 +234,7 @@ public partial class MainWindow
             {
                 try
                 {
-                    GlobalsVariables.是否有新版本 = true;
+                    ((App)Application.Current).Services.GetRequiredService<AppState>().HasNewVersion = true;
 
                     var htmlUrl = string.IsNullOrWhiteSpace(release.HtmlUrl)
                         ? GitHubUpdateService.ReleasesPageUrl
@@ -344,53 +265,6 @@ public partial class MainWindow
         catch (Exception e)
         {
             Debug.WriteLine("[CheckUpdateGitHub] 异常: " + e);
-        }
-    }
-
-    public async Task StartUpdata()
-    {
-        string updata = ConfigurationHelper.GetSetting("上次执行检测更新时间");
-        //当前系统时间和上次执行检测更新时间比较
-        if (DateTime.Now.Subtract(DateTime.Parse(updata)).TotalHours >= 1)
-        {
-            // 更新时间已超过1小时，执行更新操作
-            ConfigurationHelper.SetSetting("上次执行检测更新时间", DateTime.Now.ToString());
-            Debug.WriteLine("上次执行检测更新时间：" + updata + "，当前系统时间：" + DateTime.Now.ToString() + "，当前系统时间已超过1小时，执行更新操作");
-        }
-        else
-        {
-            // 更新时间未超过1小时，不执行更新操作
-            Debug.WriteLine("上次执行检测更新时间：" + updata + "，当前系统时间：" + DateTime.Now.ToString() + "，当前系统时间未超过1小时，不执行更新操作");
-            return;
-        }
-
-        //删除原有的从新下载
-        if (File.Exists(@"C:\Shell\Download\CallRecording.zip"))
-        {
-            // 存在则删除
-            File.Delete(@"C:\Shell\Download\CallRecording.zip");
-            Debug.WriteLine("已删除文件C:\\Shell\\Download\\CallRecording.zip");
-        }
-
-        //开始下载
-        await StarDownload.StarDown(Soft.getMsg("更新JSON数据"));
-        new ToastContentBuilder()
-            .AddText("新版本准备完毕,准备开始自更新")
-            .Show();
-        await CheckFileCallRecording();
-    }
-
-    //检查是否存在文件C:\Shell\Download\CallRecording.zip
-    public async Task CheckFileCallRecording()
-    {
-        if (File.Exists(@"C:\Shell\Download\CallRecording.zip"))
-        {
-            // 存在则执行脚本
-            Utils.UnzipBat();
-        }
-        else
-        {
-            Debug.WriteLine("未检测到文件C:\\Shell\\Download\\CallRecording.zip，跳过执行更新脚本");
         }
     }
 
@@ -479,27 +353,13 @@ public partial class MainWindow
         }
     }
 
-    // RECT结构体定义，用于GetClientRect函数
-    [StructLayout(LayoutKind.Sequential)]
-    public struct RECT
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    // 获取客户区大小
-    [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
-
     private void CaptureWindowInfo()
     {
         // 获取当前鼠标位置
         Point screenPoint = Control.MousePosition;
 
         // 获取窗口句柄
-        IntPtr hWnd = WindowFromPoint(screenPoint);
+        IntPtr hWnd = NativeMethods.WindowFromPoint(screenPoint);
 
         if (hWnd == IntPtr.Zero)
         {
@@ -508,19 +368,31 @@ public partial class MainWindow
 
         // 获取窗口类名
         StringBuilder className = new StringBuilder(256);
-        GetClassName(hWnd, className, className.Capacity);
+        NativeMethods.GetClassName(hWnd, className, className.Capacity);
 
         // 获取窗口所属的进程ID
-        GetWindowThreadProcessId(hWnd, out uint processId);
-        Process process = Process.GetProcessById((int)processId);
+        NativeMethods.GetWindowThreadProcessId(hWnd, out uint processId);
+
+        // 拖拽结束时目标进程可能刚好退出：GetProcessById 会抛 ArgumentException，
+        // 这里是鼠标事件回调，抛出去就是整个程序的未处理异常（用户只会看到程序闪退）。
+        string processNameStr;
+        try
+        {
+            using Process process = Process.GetProcessById((int)processId);
+            processNameStr = process.ProcessName.Trim();
+        }
+        catch (Exception ex)
+        {
+            logger.Info($"捕获窗口时目标进程已不可用，忽略本次添加: {ex.Message}");
+            return;
+        }
 
         // 获取窗口标题
         StringBuilder windowTitle = new StringBuilder(256);
-        GetWindowText(hWnd, windowTitle, windowTitle.Capacity);
+        NativeMethods.GetWindowText(hWnd, windowTitle, windowTitle.Capacity);
 
         // 验证获取的窗口信息是否有效
         string classNameStr = className.ToString().Trim();
-        string processNameStr = process.ProcessName.Trim();
         string windowTitleStr = windowTitle.ToString().Trim();
 
         if (string.IsNullOrEmpty(classNameStr) || string.IsNullOrEmpty(processNameStr))
@@ -548,7 +420,7 @@ public partial class MainWindow
         int? capturedHeight = null;
         try
         {
-            if (GetClientRect(hWnd, out RECT clientRect))
+            if (NativeMethods.GetClientRect(hWnd, out NativeMethods.RECT clientRect))
             {
                 int clientWidth = clientRect.Right - clientRect.Left;
                 int clientHeight = clientRect.Bottom - clientRect.Top;
@@ -576,7 +448,8 @@ public partial class MainWindow
             SizeCheckEnabled = capturedWidth.HasValue && capturedHeight.HasValue,
         };
 
-        if (!DataSource.gbmvvm.TryAddMonitoredWindow(item, out _, showDuplicateMessage: true))
+        GlobalMVVM globalVm = ((App)Application.Current).Services.GetRequiredService<GlobalMVVM>();
+        if (!globalVm.TryAddMonitoredWindow(item, out _, showDuplicateMessage: true))
         {
             // 重复条目由 TryAddMonitoredWindow 内部提示，这里直接返回
             return;
@@ -644,11 +517,11 @@ public partial class MainWindow
     private void ListBox_rz_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         // 获取当前选中的项
-        var selectedItem = ListBox_rz.SelectedItem as string;
+        string? selectedItem = ListBox_rz.SelectedItem as string;
         if (selectedItem != null)
         {
             // 优先使用用户在设置中选择的录音保存路径，避免双击日志时打开了软件默认目录
-            string openPath = (DataContext as MainViewModel)?.RecordingSavePath;
+            string? openPath = (DataContext as MainViewModel)?.RecordingSavePath;
 
             // 路径为空或不存在时，回退到软件默认的录音目录，保证功能始终可用
             if (string.IsNullOrWhiteSpace(openPath) || !Directory.Exists(openPath))
@@ -809,7 +682,7 @@ public partial class MainWindow
             string message = option.Value.Length == 0
                 ? "优先录音设备已改为自动（跟随系统默认）"
                 : $"已指定优先录音设备: {option.Value.Replace(PreferredMicSeparator, " / ")}（下一通电话生效）";
-            MainViewModel.Log?.LogMessage(message, "设置");
+            ((App)Application.Current).Services.GetService<Logms>()?.LogMessage(message, "设置");
             logger.Info("[设置] " + message);
         }
         catch (Exception ex)
@@ -821,17 +694,6 @@ public partial class MainWindow
     private void Btn_RefreshPreferredMic_Click(object sender, RoutedEventArgs e)
     {
         RefreshPreferredMicOptions();
-    }
-
-    // 更新模块切换：选择项 0=GitHub（新模块），1=Legacy（旧模块）
-    private void Cb_UpdateModule_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (Cb_UpdateModule.SelectedItem is ComboBoxItem item)
-        {
-            var value = item.Content?.ToString()?.Contains("Legacy") == true ? "Legacy" : "GitHub";
-            ConfigurationHelper.SetSetting("更新模块", value);
-            Debug.WriteLine($"[更新模块] 已切换为：{value}");
-        }
     }
 
     private void Btn_ChooseSavePath_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
@@ -854,88 +716,68 @@ public partial class MainWindow
         e.Handled = true; // 标记事件已处理
     }
 
-    private void HotkeyTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    /// <summary>
+    /// 从键盘事件构造快捷键定义。仅按下修饰键时返回 false，让输入框继续等待主键。
+    /// Alt 组合键在 WPF 里会以 Key.System 上报，实际主键在 SystemKey 上。
+    /// </summary>
+    private static bool TryBuildHotkey(KeyEventArgs e, out HotkeyDefinition definition)
     {
-        // 忽略修饰键（如 Ctrl、Alt、Shift）
-        if (e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl ||
-            e.Key == Key.LeftAlt || e.Key == Key.RightAlt ||
-            e.Key == Key.LeftShift || e.Key == Key.RightShift)
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        // 只按了修饰键：继续等待用户按主键
+        if (key is Key.LeftCtrl or Key.RightCtrl
+            or Key.LeftAlt or Key.RightAlt
+            or Key.LeftShift or Key.RightShift
+            or Key.LWin or Key.RWin)
         {
-            return;
+            definition = new HotkeyDefinition(Keys.None);
+            return false;
         }
 
-        // 获取按下的键
-        Keys pressedKey = (Keys)KeyInterop.VirtualKeyFromKey(e.Key);
-
-        // 获取修饰键状态
+        Keys pressedKey = (Keys)KeyInterop.VirtualKeyFromKey(key);
         bool isCtrlPressed = Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl);
         bool isAltPressed = Keyboard.IsKeyDown(Key.LeftAlt) || Keyboard.IsKeyDown(Key.RightAlt);
         bool isShiftPressed = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
+        bool isWinPressed = Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin);
 
-        // 禁止使用Ctrl作为前缀
-        if (isCtrlPressed)
+        definition = new HotkeyDefinition(pressedKey, isCtrlPressed, isAltPressed, isShiftPressed, isWinPressed);
+        return definition.IsValid;
+    }
+
+    private void HotkeyTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!TryBuildHotkey(e, out HotkeyDefinition definition)) return;
+
+        // 产品约束：录音启动键不允许 Ctrl 前缀，避免和常用编辑快捷键冲突
+        if (definition.Ctrl)
         {
             MessageBox.Show("录音快捷键不能以Ctrl作为前缀，请选择其他按键", "快捷键设置");
             e.Handled = true;
             return;
         }
 
-        // 构建快捷键字符串
-        string hotkeyString = string.Empty;
-        if (isCtrlPressed) hotkeyString += "Ctrl + ";
-        if (isAltPressed) hotkeyString += "Alt + ";
-        if (isShiftPressed) hotkeyString += "Shift + ";
-        hotkeyString += pressedKey.ToString();
+        HotkeyTextBox.Text = definition.ToString();
 
-        // 显示快捷键
-        HotkeyTextBox.Text = hotkeyString;
-
-        // 设置快捷键
-        if (DataContext is MainViewModel viewModel)
+        // 注册失败时把界面拨回仍生效的旧值，避免“显示新键、实际旧键”
+        if (DataContext is MainViewModel viewModel && !viewModel.SetHotkey(definition))
         {
-            viewModel.SetHotkey(pressedKey);
+            HotkeyTextBox.Text = ConfigurationHelper.GetSetting("录音快捷键");
         }
 
-        // 阻止事件继续传递
         e.Handled = true;
     }
 
-    // 新增方法：处理结束热键设置
     private void EndHotkeyTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        // 忽略修饰键（如 Ctrl、Alt、Shift）
-        if (e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl ||
-            e.Key == Key.LeftAlt || e.Key == Key.RightAlt ||
-            e.Key == Key.LeftShift || e.Key == Key.RightShift)
+        if (!TryBuildHotkey(e, out HotkeyDefinition definition)) return;
+
+        EndHotkeyTextBox.Text = definition.ToString();
+
+        if (DataContext is MainViewModel viewModel && !viewModel.SetStopHotkey(definition))
         {
-            return;
+            EndHotkeyTextBox.Text = ConfigurationHelper.GetSetting("结束录音快捷键");
         }
 
-        // 获取按下的键
-        Keys pressedKey = (Keys)KeyInterop.VirtualKeyFromKey(e.Key);
-
-        // 获取修饰键状态
-        bool isCtrlPressed = Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl);
-        bool isAltPressed = Keyboard.IsKeyDown(Key.LeftAlt) || Keyboard.IsKeyDown(Key.RightAlt);
-        bool isShiftPressed = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-
-        // 构建快捷键字符串
-        string hotkeyString = string.Empty;
-        if (isCtrlPressed) hotkeyString += "Ctrl + ";
-        if (isAltPressed) hotkeyString += "Alt + ";
-        if (isShiftPressed) hotkeyString += "Shift + ";
-        hotkeyString += pressedKey.ToString();
-
-        // 显示快捷键
-        EndHotkeyTextBox.Text = hotkeyString;
-
-        // 设置结束快捷键
-        if (DataContext is MainViewModel viewModel)
-        {
-            viewModel.SetStopHotkey(pressedKey);
-        }
-
-        // 阻止事件继续传递
         e.Handled = true;
     }
 

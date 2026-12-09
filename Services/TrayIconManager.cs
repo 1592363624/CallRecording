@@ -9,10 +9,10 @@ namespace CallRecording.Services;
 public class TrayIconManager : IDisposable
 {
     private readonly Logms _logms;
-    private NotifyIcon _notifyIcon;
-    private Icon _defaultIcon;
-    private Icon _recordingIcon;
-    private Timer _iconBlinkTimer;
+    private NotifyIcon _notifyIcon = null!;
+    private Icon _defaultIcon = null!;
+    private Icon _recordingIcon = null!;
+    private Timer _iconBlinkTimer = null!;
     private bool _isDefaultIcon = true;
     private bool _disposed = false;
 
@@ -39,7 +39,7 @@ public class TrayIconManager : IDisposable
             if (stream == null)
             {
                 _logms?.LogMessage($"无法加载图标资源: {resourceName}", "系统托盘图标");
-                return null;
+                return null!;
             }
 
             return new Icon(stream);

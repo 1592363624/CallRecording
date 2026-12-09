@@ -12,16 +12,16 @@ namespace CallRecording.ViewModels
 {
     public partial class AudioPlayerViewModel : ObservableObject, IDisposable
     {
-        private IWavePlayer wavePlayer;
-        private AudioFileReader audioFile;
-        private string currentFileName;
+        private IWavePlayer? wavePlayer;
+        private AudioFileReader? audioFile;
+        private string currentFileName = string.Empty;
         private bool isPlaying;
         private double position;
         private double duration;
-        private string timeDisplay;
-        private string playButtonText;
+        private string timeDisplay = string.Empty;
+        private string playButtonText = string.Empty;
         private readonly Logms _logms;
-        private DispatcherTimer _timer;
+        private DispatcherTimer? _timer;
         private bool _disposed = false;
 
         public ICommand PlayPauseCommand { get; }
@@ -173,7 +173,7 @@ namespace CallRecording.ViewModels
             UpdateTimeDisplay();
         }
 
-        private void Timer_Tick(object sender, EventArgs e)
+        private void Timer_Tick(object? sender, EventArgs e)
         {
             if (audioFile != null && wavePlayer != null && wavePlayer.PlaybackState == PlaybackState.Playing)
             {

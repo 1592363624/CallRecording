@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using CallRecording.Interop;
 using CallRecording.Models;
 using MySharedProject;
 using MySharedProject.Model;
@@ -13,7 +13,7 @@ public class WindowMonitorService : IDisposable
 {
     private static readonly Logger logger = LogManager.GetCurrentClassLogger();
     private readonly Logms _logms;
-    private WindowMonitor _windowMonitor;
+    private WindowMonitor? _windowMonitor;
     private bool _disposed = false;
 
     /// <summary>
@@ -21,6 +21,12 @@ public class WindowMonitorService : IDisposable
     /// 每项的 ProcessName / ClassName / Title 支持 '|' 分隔多个候选项，匹配时使用 Contains 模糊匹配。
     /// </summary>
     private List<MonitoredWindow> _monitoredWindows = new();
+
+    /// <summary>
+    /// 是否启用了旧版字面量预筛选无法表达的规则（正则/进程路径/尺寸范围）。
+    /// 存在这类规则时，底层钩子不能再按字面量表粗筛，否则会漏掉只靠正则命中的窗口。
+    /// </summary>
+    private bool _rulesNeedFullScan;
 
     public event EventHandler<IntPtr> WindowCreated;
     public event EventHandler<IntPtr> WindowDestroyed;
@@ -61,6 +67,16 @@ public class WindowMonitorService : IDisposable
             .Distinct()
             .ToList();
 
+        // 高级规则（正则/进程路径/尺寸范围）无法用字面量粗筛表达：
+        // 只要存在一条，就让底层钩子把所有事件都送上来，由 WindowRuleMatcher 做唯一权威判定。
+        _rulesNeedFullScan = _monitoredWindows.Any(WindowRuleMatcher.NeedsFullScan);
+        if (_rulesNeedFullScan)
+        {
+            classNames.Clear();
+            processNames.Clear();
+            titles.Clear();
+        }
+
         _windowMonitor = new WindowMonitor(classNames, processNames, titles);
         _windowMonitor.WindowCreated += OnWindowCreated;
         _windowMonitor.WindowDestroyed += OnWindowDestroyed;
@@ -75,7 +91,8 @@ public class WindowMonitorService : IDisposable
     private void OnWindowCreated(object sender, IntPtr hwnd) => TryAcceptWindow(hwnd, requireCalibrated: false);
 
     /// <summary>
-    /// 用一个窗口走完整的通话窗口判定（QQ 特例、命中配置项、可选的尺寸校准）。
+    /// 用一个窗口走完整的通话窗口判定。规则匹配统一交给 <see cref="WindowRuleMatcher"/>，
+    /// 钩子路径与补扫路径共用同一份判定，避免两套规则逐渐分叉。
     /// requireCalibrated=true 用于"补扫启动前就存在的窗口"：只允许命中校准过尺寸的规则。
     /// 返回 true 表示已经抛出 WindowCreated。
     /// </summary>
@@ -90,10 +107,26 @@ public class WindowMonitorService : IDisposable
         // 整个程序的未处理异常；更要紧的是这个窗口的 CREATE 一辈子只来一次，
         // 崩在这里等于这一通电话再也不会自动录音。认不出是谁的窗口就安静地不当它是通话窗口。
         string processName;
+        string processPath = "";
+        bool needProcessPath = _rulesNeedFullScan
+                               || _monitoredWindows.Any(w => !string.IsNullOrWhiteSpace(w.ProcessPath));
         try
         {
-            using var process = Process.GetProcessById((int)processId);
+            using Process process = Process.GetProcessById((int)processId);
             processName = process.ProcessName;
+
+            if (needProcessPath)
+            {
+                try
+                {
+                    processPath = process.MainModule?.FileName ?? "";
+                }
+                catch
+                {
+                    // 权限不足/进程已退出：进程路径规则不命中即可，不能影响其它规则
+                    processPath = "";
+                }
+            }
         }
         catch (ArgumentException)
         {
@@ -104,6 +137,7 @@ public class WindowMonitorService : IDisposable
             _logms?.LogWarning($"读取窗口所属进程失败，本次不认定为通话窗口: {ex.Message}", "系统");
             return false;
         }
+
         // 必须取指定窗口标题，不能用 MainWindowTitle（多窗口进程会取错）
         string title = WindowInfo.GetWindowTitle(hwnd);
 
@@ -113,16 +147,60 @@ public class WindowMonitorService : IDisposable
             return false;
         }
 
-        // QQ 老逻辑：标题必须为 "语音通话" 才认作通话窗口
-        if (processName == "QQ" && title != "语音通话")
+        int clientWidth = 0;
+        int clientHeight = 0;
+        bool hasClientSize = false;
+        try
         {
-            return false;
+            if (NativeMethods.GetClientRect(hwnd, out NativeMethods.RECT clientRect))
+            {
+                int width = clientRect.Right - clientRect.Left;
+                int height = clientRect.Bottom - clientRect.Top;
+                if (width > 0 && height > 0)
+                {
+                    // 自动调整竖屏/横屏：长边作为高度，短边作为宽度
+                    clientWidth = Math.Min(width, height);
+                    clientHeight = Math.Max(width, height);
+                    hasClientSize = true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warn(ex, "读取窗口客户区尺寸失败，跳过尺寸校验");
         }
 
-        // 在配置列表中找到命中本窗口的项（按相同的三元组匹配逻辑）
-        var matched = _monitoredWindows.FirstOrDefault(w => MatchesWindow(w, processName, className.ToString(), title));
+        var descriptor = new WindowDescriptor
+        {
+            ProcessName = processName,
+            ProcessPath = processPath,
+            ClassName = className.ToString(),
+            Title = title,
+            ClientWidth = clientWidth,
+            ClientHeight = clientHeight,
+            HasClientSize = hasClientSize,
+            IsVisible = true
+        };
+
+        // 找到第一条命中的规则。保留“最后一条未命中原因”用于诊断：
+        // 尺寸不匹配是最常见的“明明在通话却不录”，要能在日志里直接看到实际/配置尺寸。
+        MonitoredWindow? matched = null;
+        string lastReason = "";
+        foreach (MonitoredWindow rule in _monitoredWindows)
+        {
+            if (WindowRuleMatcher.Matches(rule, descriptor, out string reason))
+            {
+                matched = rule;
+                lastReason = reason;
+                break;
+            }
+
+            lastReason = reason;
+        }
+
         if (matched == null)
         {
+            logger.Debug($"窗口未命中任何监控规则: {processName} | {className} | {SafeTitleForLog(title)}；最后原因={lastReason}");
             return false;
         }
 
@@ -134,38 +212,14 @@ public class WindowMonitorService : IDisposable
             return false;
         }
 
-        // 命中项若启用了大小检测，则按其记录的宽高校验实际客户区尺寸
-        if (matched.SizeCheckEnabled && matched.Width.HasValue && matched.Height.HasValue)
+        if (lastReason.StartsWith("客户区尺寸不匹配", StringComparison.Ordinal))
         {
-            RECT clientRect;
-            int actualWidth = 0;
-            int actualHeight = 0;
-            bool gotRect = false;
-            try
-            {
-                if (GetClientRect(hwnd, out clientRect))
-                {
-                    int clientWidth = clientRect.Right - clientRect.Left;
-                    int clientHeight = clientRect.Bottom - clientRect.Top;
-                    // 自动调整竖屏/横屏：长边作为高度，短边作为宽度
-                    actualWidth = Math.Min(clientWidth, clientHeight);
-                    actualHeight = Math.Max(clientWidth, clientHeight);
-                    gotRect = true;
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.Warn(ex, "读取窗口客户区尺寸失败，跳过尺寸校验");
-            }
-
-            if (gotRect && (actualWidth != matched.Width.Value || actualHeight != matched.Height.Value))
-            {
-                string msg =
-                    $"通话窗口尺寸不匹配（{matched.DisplayName}），本次未自动录音。实际: {actualWidth}x{actualHeight}，配置: {matched.Width}x{matched.Height}。请在通话中点「添加监控窗口」重新校准，或取消该行的「启用大小检测」";
-                logger.Info(msg);
-                _logms?.LogMessage(msg, "系统");
-                return false;
-            }
+            string msg =
+                $"通话窗口尺寸不匹配（{matched.DisplayName}），本次未自动录音。{lastReason}。" +
+                "请在通话中点「添加监控窗口」重新校准，或取消该行的「启用大小检测」";
+            logger.Info(msg);
+            _logms?.LogMessage(msg, "系统");
+            return false;
         }
 
         _logms?.LogMessage($"检测到通话窗口: {title}", "系统");
@@ -177,6 +231,9 @@ public class WindowMonitorService : IDisposable
         WindowCreated?.Invoke(this, hwnd);
         return true;
     }
+
+    /// <summary>窗口标题在诊断日志里统一走 WindowMonitor 的脱敏策略</summary>
+    private static string SafeTitleForLog(string title) => WindowMonitor.SafeTitle(title);
 
     /// <summary>
     /// 补扫"程序启动前就已经存在的通话窗口"。WinEvent 钩子只报创建/显示事件，
@@ -237,21 +294,6 @@ public class WindowMonitorService : IDisposable
         return fired;
     }
 
-    /// <summary>
-    /// 用与底层 WindowMonitor 一致的 Contains 模糊匹配规则判断目标窗口是否命中配置项。
-    /// 任一字段为空表示该字段不参与过滤（向后兼容历史行为）。
-    /// </summary>
-    private static bool MatchesWindow(MonitoredWindow w, string processName, string className, string title)
-    {
-        bool processMatch = SplitAndTrim(w.ProcessName).Any(p =>
-            !string.IsNullOrEmpty(p) && processName.Contains(p, StringComparison.OrdinalIgnoreCase));
-        bool classMatch = SplitAndTrim(w.ClassName).Any(c =>
-            !string.IsNullOrEmpty(c) && className.Contains(c, StringComparison.Ordinal));
-        bool titleMatch = SplitAndTrim(w.Title).Any(t =>
-            !string.IsNullOrEmpty(t) && title.Contains(t, StringComparison.Ordinal));
-        return processMatch && classMatch && titleMatch;
-    }
-
     /// <summary>补扫诊断用：把一个窗口的判定输入原样写出来，现场只看这一行就知道为什么不命中</summary>
     private static string DescribeWindow(IntPtr hwnd)
     {
@@ -271,7 +313,7 @@ public class WindowMonitorService : IDisposable
 
             string title = WindowInfo.GetWindowTitle(hwnd);
             string size = "?x?";
-            if (GetClientRect(hwnd, out var r))
+            if (NativeMethods.GetClientRect(hwnd, out NativeMethods.RECT r))
             {
                 int w = Math.Abs(r.Right - r.Left);
                 int h = Math.Abs(r.Bottom - r.Top);
@@ -413,8 +455,8 @@ public class WindowMonitorService : IDisposable
 
             // 先登记再验活：登记之后才发生的销毁一定能被新钩子认出来；
             // 反过来（先验活再登记）就会漏掉"验活和登记之间窗口消失"这一小段时间。
-            _windowMonitor.TrackExistingWindow(hwnd, entry.Value);
-            if (acceptedSet.Contains(hwnd)) _windowMonitor.TrackAcceptedCallWindow(hwnd, entry.Value);
+            _windowMonitor?.TrackExistingWindow(hwnd, entry.Value);
+            if (acceptedSet.Contains(hwnd)) _windowMonitor?.TrackAcceptedCallWindow(hwnd, entry.Value);
 
             if (WindowMonitor.WindowStillExists(hwnd))
             {
@@ -424,8 +466,8 @@ public class WindowMonitorService : IDisposable
 
             // 窗口其实已经没了：它的销毁事件多半正好落在"旧钩子已卸载、新钩子还没装上"的空档里。
             // 补发一次结束，否则这一通电话的录音就卡在停不下来的状态。
-            _windowMonitor.UntrackWindow(hwnd);
-            _windowMonitor.UntrackAcceptedCallWindow(hwnd);
+            _windowMonitor?.UntrackWindow(hwnd);
+            _windowMonitor?.UntrackAcceptedCallWindow(hwnd);
             RaiseWindowDestroyed(hwnd);
             reposted++;
         }
@@ -473,16 +515,4 @@ public class WindowMonitorService : IDisposable
         Dispose(false);
     }
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
 }

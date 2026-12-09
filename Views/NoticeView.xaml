@@ -1,0 +1,23 @@
+<UserControl
+    x:Class="CallRecording.Views.NoticeView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Border Margin="{StaticResource S.Page}" Style="{StaticResource Card}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock Style="{StaticResource SectionTitle}" Text="系统公告" />
+            <ScrollViewer Grid.Row="1" Margin="0,10,0,0">
+                <TextBlock
+                    x:Name="text_updateLog"
+                    Foreground="{StaticResource TextSecondaryBrush}"
+                    LineHeight="22"
+                    Text="这里显示 GitHub Release 的更新说明。当前没有可显示的内容。"
+                    TextWrapping="Wrap" />
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</UserControl>

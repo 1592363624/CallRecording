@@ -6,7 +6,7 @@ using CallRecording.Models;
 using CallRecording.Views;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.Win32;
+using CallRecording.Services;
 using MySharedProject.Model;
 
 namespace CallRecording.ViewModels
@@ -24,7 +24,10 @@ namespace CallRecording.ViewModels
     public partial class AudioManagerViewModel : ObservableObject
     {
         private readonly Logms _logms;
+        private readonly IDialogService _dialogs;
         private string recordingsFolder;
+        /// <summary>目录扫描结果缓存：搜索只做内存过滤，不再每次重新扫盘</summary>
+        private readonly List<AudioFileInfo> _allFiles = new();
         [ObservableProperty] private ObservableCollection<AudioFileInfo> audioFiles;
         [ObservableProperty] private string searchText;
         [ObservableProperty] private string selectedFormat;
@@ -41,9 +44,10 @@ namespace CallRecording.ViewModels
         public IRelayCommand<AudioFileInfo> DeleteCommand { get; }
         public IRelayCommand<AudioFileInfo> RenameCommand { get; }
 
-        public AudioManagerViewModel(Logms logms)
+        public AudioManagerViewModel(Logms logms, IDialogService dialogs)
         {
             this._logms = logms;
+            _dialogs = dialogs;
 
             // 设置默认值
             SelectedFormat = "全部";
@@ -87,52 +91,84 @@ namespace CallRecording.ViewModels
             DeleteCommand = new RelayCommand<AudioFileInfo>(ExecuteDelete);
             RenameCommand = new RelayCommand<AudioFileInfo>(ExecuteRename);
 
-            // 加载文件
-            LoadAudioFiles();
+            // 目录扫描放到后台：录音文件多时同步扫盘会让“录音文件”页首次打开卡住
+            _ = LoadAudioFilesAsync();
         }
 
-        public void LoadAudioFiles()
+        /// <summary>
+        /// 后台扫描录音目录，回到 UI 线程填充集合。
+        /// 扫描结果同时缓存到 _allFiles，搜索只做内存过滤。
+        /// </summary>
+        private async Task LoadAudioFilesAsync()
         {
             try
             {
-                StatusText = "正在加载文件...";
-                AudioFiles.Clear();
+                RunOnUi(() =>
+                {
+                    StatusText = "正在加载文件...";
+                    AudioFiles.Clear();
+                });
 
                 if (!Directory.Exists(recordingsFolder))
                 {
-                    StatusText = "录音文件夹不存在";
+                    RunOnUi(() =>
+                    {
+                        _allFiles.Clear();
+                        TotalFilesText = "共 0 个文件";
+                        StatusText = "录音文件夹不存在";
+                    });
                     return;
                 }
 
-                var files = Directory.GetFiles(recordingsFolder, "*.*")
-                    .Where(f => f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ||
-                                f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
+                string folder = recordingsFolder;
+                List<AudioFileInfo> files = await Task.Run(() => ScanFiles(folder)).ConfigureAwait(false);
 
-                foreach (var file in files)
+                RunOnUi(() =>
                 {
-                    var fileInfo = new FileInfo(file);
-                    var audioInfo = new AudioFileInfo
-                    {
-                        FileName = fileInfo.Name,
-                        FilePath = file,
-                        FileSize = FormatFileSize(fileInfo.Length),
-                        Format = fileInfo.Extension.TrimStart('.').ToUpper(),
-                        CreationTime = fileInfo.CreationTime,
-                        RecordTime = fileInfo.CreationTime.ToString("yyyy-MM-dd HH:mm:ss")
-                    };
-
-                    AudioFiles.Add(audioInfo);
-                }
-
-                TotalFilesText = $"共 {AudioFiles.Count} 个文件";
-                StatusText = "文件加载完成";
+                    _allFiles.Clear();
+                    _allFiles.AddRange(files);
+                    AudioFiles.Clear();
+                    foreach (AudioFileInfo file in files) AudioFiles.Add(file);
+                    TotalFilesText = $"共 {AudioFiles.Count} 个文件";
+                    StatusText = "文件加载完成";
+                });
             }
             catch (Exception ex)
             {
                 _logms.LogMessage($"加载音频文件时出错: {ex.Message}", "文件管理");
-                StatusText = "加载文件时出错";
+                RunOnUi(() => StatusText = "加载文件时出错");
             }
+        }
+
+        private static List<AudioFileInfo> ScanFiles(string folder)
+        {
+            return Directory.GetFiles(folder, "*.*")
+                .Where(f => f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ||
+                            f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+                .Select(CreateFileInfo)
+                .OrderByDescending(f => f.CreationTime)
+                .ToList();
+        }
+
+        private static AudioFileInfo CreateFileInfo(string file)
+        {
+            var fileInfo = new FileInfo(file);
+            return new AudioFileInfo
+            {
+                FileName = fileInfo.Name,
+                FilePath = fileInfo.FullName,
+                FileSize = FormatFileSize(fileInfo.Length),
+                Format = fileInfo.Extension.TrimStart('.').ToUpper(),
+                CreationTime = fileInfo.CreationTime,
+                RecordTime = fileInfo.CreationTime.ToString("yyyy-MM-dd HH:mm:ss")
+            };
+        }
+
+        private static void RunOnUi(Action action)
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null || dispatcher.CheckAccess()) action();
+            else dispatcher.Invoke(action);
         }
 
         private void ExecuteSearch()
@@ -141,59 +177,36 @@ namespace CallRecording.ViewModels
             {
                 StatusText = "正在搜索...";
 
-                var filteredFiles = Directory.GetFiles(recordingsFolder, "*.*")
-                    .Where(f => f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ||
-                                f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
-                    .Select(f => new FileInfo(f))
-                    .ToList();
+                IEnumerable<AudioFileInfo> filteredFiles = _allFiles;
 
                 // 应用格式过滤
                 if (SelectedFormat != "全部")
                 {
-                    filteredFiles = filteredFiles
-                        .Where(f => f.Extension.Equals($".{SelectedFormat}", StringComparison.OrdinalIgnoreCase))
-                        .ToList();
+                    filteredFiles = filteredFiles.Where(f =>
+                        f.Format.Equals(SelectedFormat, StringComparison.OrdinalIgnoreCase));
                 }
 
                 // 应用日期过滤
                 if (StartDate.HasValue)
                 {
-                    filteredFiles = filteredFiles
-                        .Where(f => f.CreationTime.Date >= StartDate.Value.Date)
-                        .ToList();
+                    filteredFiles = filteredFiles.Where(f => f.CreationTime.Date >= StartDate.Value.Date);
                 }
 
                 if (EndDate.HasValue)
                 {
-                    filteredFiles = filteredFiles
-                        .Where(f => f.CreationTime.Date <= EndDate.Value.Date)
-                        .ToList();
+                    filteredFiles = filteredFiles.Where(f => f.CreationTime.Date <= EndDate.Value.Date);
                 }
 
                 // 应用搜索文本过滤
                 if (!string.IsNullOrWhiteSpace(SearchText))
                 {
-                    filteredFiles = filteredFiles
-                        .Where(f => f.Name.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0)
-                        .ToList();
+                    filteredFiles = filteredFiles.Where(f =>
+                        f.FileName.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0);
                 }
 
                 // 更新UI
                 AudioFiles.Clear();
-                foreach (var file in filteredFiles)
-                {
-                    var audioInfo = new AudioFileInfo
-                    {
-                        FileName = file.Name,
-                        FilePath = file.FullName,
-                        FileSize = FormatFileSize(file.Length),
-                        Format = file.Extension.TrimStart('.').ToUpper(),
-                        CreationTime = file.CreationTime,
-                        RecordTime = file.CreationTime.ToString("yyyy-MM-dd HH:mm:ss")
-                    };
-
-                    AudioFiles.Add(audioInfo);
-                }
+                foreach (AudioFileInfo file in filteredFiles) AudioFiles.Add(file);
 
                 TotalFilesText = $"共 {AudioFiles.Count} 个文件";
                 StatusText = "搜索完成";
@@ -215,7 +228,9 @@ namespace CallRecording.ViewModels
                 var playerViewModel = new AudioPlayerViewModel(_logms);
                 playerWindow.DataContext = playerViewModel;
                 playerViewModel.LoadFile(audioFile.FilePath);
-                playerWindow.Closed += (s, e) => playerViewModel.CleanupAudio();
+                // 窗口关闭时必须 Dispose：只调 CleanupAudio 会留下 200ms 的 DispatcherTimer 一直跑，
+                // 播放器 ViewModel 与窗口对象都无法被回收。
+                playerWindow.Closed += (s, e) => playerViewModel.Dispose();
                 playerWindow.Show();
 
                 StatusText = $"正在播放: {audioFile.FileName}";
@@ -233,18 +248,13 @@ namespace CallRecording.ViewModels
 
             try
             {
-                var saveDialog = new SaveFileDialog
+                string filter = audioFile.Format == "MP3" ? "MP3 文件 (*.mp3)|*.mp3" : "WAV 文件 (*.wav)|*.wav";
+                string? target = _dialogs.ChooseSaveFile(audioFile.FileName, filter, "导出录音文件");
+                if (!string.IsNullOrWhiteSpace(target))
                 {
-                    FileName = audioFile.FileName,
-                    Filter = audioFile.Format == "MP3" ? "MP3 文件 (*.mp3)|*.mp3" : "WAV 文件 (*.wav)|*.wav",
-                    Title = "导出录音文件"
-                };
-
-                if (saveDialog.ShowDialog() == true)
-                {
-                    File.Copy(audioFile.FilePath, saveDialog.FileName, true);
-                    StatusText = $"文件已导出至: {saveDialog.FileName}";
-                    _logms.LogMessage($"文件已导出至: {saveDialog.FileName}", "文件管理");
+                    File.Copy(audioFile.FilePath, target, true);
+                    StatusText = $"文件已导出至: {target}";
+                    _logms.LogMessage($"文件已导出至: {target}", "文件管理");
                 }
             }
             catch (Exception ex)
@@ -260,13 +270,7 @@ namespace CallRecording.ViewModels
 
             try
             {
-                var result = MessageBox.Show(
-                    $"确定要删除文件 {audioFile.FileName} 吗？此操作不可撤销。",
-                    "确认删除",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning);
-
-                if (result == MessageBoxResult.Yes)
+                if (_dialogs.Confirm($"确定要删除文件 {audioFile.FileName} 吗？此操作不可撤销。", "确认删除"))
                 {
                     File.Delete(audioFile.FilePath);
                     AudioFiles.Remove(audioFile);
@@ -354,7 +358,7 @@ namespace CallRecording.ViewModels
                     // 验证文件名
                     if (string.IsNullOrEmpty(newFileName))
                     {
-                        MessageBox.Show("文件名不能为空", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                        _dialogs.ShowError("文件名不能为空", "错误");
                         return;
                     }
 
@@ -362,19 +366,26 @@ namespace CallRecording.ViewModels
                     char[] invalidChars = Path.GetInvalidFileNameChars();
                     if (newFileName.IndexOfAny(invalidChars) >= 0)
                     {
-                        MessageBox.Show("文件名包含非法字符", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                        _dialogs.ShowError("文件名包含非法字符", "错误");
                         return;
                     }
 
                     string extension = Path.GetExtension(audioFile.FileName);
                     string newFullFileName = $"{newFileName}{extension}";
-                    string newFilePath = Path.Combine(Path.GetDirectoryName(audioFile.FilePath), newFullFileName);
+                    string? sourceDirectory = Path.GetDirectoryName(audioFile.FilePath);
+                    if (string.IsNullOrEmpty(sourceDirectory))
+                    {
+                        _dialogs.ShowError("无法确定文件所在目录", "错误");
+                        return;
+                    }
+
+                    string newFilePath = Path.Combine(sourceDirectory, newFullFileName);
 
                     // 检查文件是否已存在
                     if (File.Exists(newFilePath) && !string.Equals(audioFile.FilePath, newFilePath,
                             StringComparison.OrdinalIgnoreCase))
                     {
-                        MessageBox.Show("同名文件已存在", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                        _dialogs.ShowError("同名文件已存在", "错误");
                         return;
                     }
 
@@ -403,7 +414,7 @@ namespace CallRecording.ViewModels
             }
         }
 
-        private string FormatFileSize(long bytes)
+        private static string FormatFileSize(long bytes)
         {
             string[] suffixes = { "B", "KB", "MB", "GB" };
             int counter = 0;

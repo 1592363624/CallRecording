@@ -2,15 +2,20 @@ name: Release
 
 on:
   push:
-    branches:
-      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, for example v3.9.41'
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-test-release:
     runs-on: windows-latest
 
     steps:
@@ -37,33 +42,56 @@ jobs:
         run: |
           [xml]$csproj = Get-Content "CallRecording/CallRecording.csproj"
           $version = $csproj.Project.PropertyGroup.AssemblyVersion
-          
+
           if (-not $version) {
-            Write-Error "未在 csproj 中找到 AssemblyVersion"
+            Write-Error "AssemblyVersion was not found in CallRecording.csproj"
             exit 1
           }
-          
-          Write-Host "当前版本号: $version"
-          echo "version=$version" >> $env:GITHUB_OUTPUT
 
-      - name: Restore dependencies
-        run: dotnet restore CallRecording/CallRecording.csproj
+          $expectedTag = "v$version"
+          $requestedTag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "${{ inputs.tag }}"
+          } else {
+            "${{ github.ref_name }}"
+          }
+
+          if ($requestedTag -ne $expectedTag) {
+            Write-Error "Tag '$requestedTag' does not match csproj version '$expectedTag'. Bump AssemblyVersion/FileVersion first."
+            exit 1
+          }
+
+          Write-Host "Version: $version, tag: $requestedTag"
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+          echo "tag=$requestedTag" >> $env:GITHUB_OUTPUT
+
+      - name: Restore
+        run: dotnet restore CallRecording/CallRecording.sln
 
       - name: Build
-        run: dotnet build CallRecording/CallRecording.csproj --configuration Release --no-restore
+        run: dotnet build CallRecording/CallRecording.sln --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test CallRecording/CallRecording.Tests/CallRecording.Tests.csproj --configuration Release --no-build
 
       - name: Publish
         run: dotnet publish CallRecording/CallRecording.csproj --configuration Release --no-build --output ./publish
 
-      - name: Zip Release
-        run: Compress-Archive -Path ./publish/* -DestinationPath ./CallRecording.zip
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path ./publish/* -DestinationPath ./CallRecording.zip
+          Get-FileHash ./CallRecording.zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash)  CallRecording.zip" } |
+            Set-Content ./CallRecording.zip.sha256
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
-          files: CallRecording.zip
-          tag_name: v${{ steps.get_version.outputs.version }}
-          name: v${{ steps.get_version.outputs.version }}
+          files: |
+            CallRecording.zip
+            CallRecording.zip.sha256
+          tag_name: ${{ steps.get_version.outputs.tag }}
+          name: ${{ steps.get_version.outputs.tag }}
           prerelease: false
           generate_release_notes: true
         env:

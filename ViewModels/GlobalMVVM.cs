@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using CallRecording.Models;
+using CallRecording.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MySharedProject.Model;
@@ -11,28 +12,28 @@ using NLog;
 
 namespace CallRecording.ViewModels
 {
-    [ObservableObject]
-    public partial class GlobalMVVM
+    public partial class GlobalMVVM : ObservableObject
     {
         [ObservableProperty] public long availableFreeSpace;
 
-        [ObservableProperty] public string availableFreeSpaceFM;
+        [ObservableProperty] public string availableFreeSpaceFM = string.Empty;
 
         [ObservableProperty] public long iusedSpace;
 
-        [ObservableProperty] public string iusedSpaceFM;
+        [ObservableProperty] public string iusedSpaceFM = string.Empty;
 
         [ObservableProperty] public long totalSize;
 
-        [ObservableProperty] public string totalSizeFM;
+        [ObservableProperty] public string totalSizeFM = string.Empty;
 
         [ObservableProperty] public long usedSpace;
 
-        [ObservableProperty] public string usedSpaceFM;
+        [ObservableProperty] public string usedSpaceFM = string.Empty;
 
         [ObservableProperty] public bool _isLog = false;
 
         private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+        private readonly IDialogService _dialogs;
 
         /// <summary>
         /// 监控窗口列表：每一项对应一个可监控窗口（含可选的尺寸检测配置）。
@@ -47,8 +48,9 @@ namespace CallRecording.ViewModels
         /// </summary>
         public static event EventHandler? MonitorConfigChanged;
 
-        public GlobalMVVM()
+        public GlobalMVVM(IDialogService dialogs)
         {
+            _dialogs = dialogs;
             // 订阅集合变更：增删时挂/解绑子项属性变化，触发持久化与服务重建
             MonitoredWindows.CollectionChanged += OnMonitoredWindowsCollectionChanged;
         }
@@ -84,7 +86,27 @@ namespace CallRecording.ViewModels
                 loaded = BuildDefaultList();
             }
 
+            MigrateLegacyRules(loaded);
             ReplaceMonitoredWindows(loaded);
+        }
+
+        /// <summary>
+        /// 把旧版代码里的特例迁移成规则字段：
+        /// 1) QQ 以前在服务层硬编码“标题必须精确等于语音通话”，现在由 TitleRegex 表达；
+        /// 2) 迁移只补空字段，不覆盖用户自己写的正则。
+        /// </summary>
+        private static void MigrateLegacyRules(List<MonitoredWindow> rules)
+        {
+            foreach (MonitoredWindow rule in rules)
+            {
+                if (string.IsNullOrWhiteSpace(rule.TitleRegex)
+                    && !string.IsNullOrWhiteSpace(rule.Title)
+                    && rule.Title.Trim() == "语音"
+                    && (rule.ProcessName ?? "").Contains("QQ", StringComparison.OrdinalIgnoreCase))
+                {
+                    rule.TitleRegex = "^语音通话$";
+                }
+            }
         }
 
         /// <summary>
@@ -213,6 +235,9 @@ namespace CallRecording.ViewModels
                     ProcessName = "QQ",
                     ClassName = "Chrome_RenderWidgetHostHWND",
                     Title = "语音",
+                    // QQ 的通话窗口标题必须精确为“语音通话”，聊天主窗口也含“语音”，
+                    // 只用 Contains 会把主窗口误认成通话窗口。
+                    TitleRegex = "^语音通话$",
                 },
             };
         }
@@ -305,12 +330,7 @@ namespace CallRecording.ViewModels
         private void ClearMonitoredWindows()
         {
             if (MonitoredWindows.Count == 0) return;
-            var result = MessageBox.Show(
-                "确定要清空所有监控窗口吗？该操作不可撤销。",
-                "清空监控列表",
-                MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning);
-            if (result == MessageBoxResult.OK)
+            if (_dialogs.Confirm("确定要清空所有监控窗口吗？该操作不可撤销。", "清空监控列表"))
             {
                 MonitoredWindows.Clear();
             }
@@ -333,11 +353,9 @@ namespace CallRecording.ViewModels
                     duplicate = existing;
                     if (showDuplicateMessage)
                     {
-                        MessageBox.Show(
+                        _dialogs.ShowInfo(
                             $"该窗口已存在监控列表里，无需重复添加:\n{existing.DisplayName}",
-                            "添加监控窗口",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Information);
+                            "添加监控窗口");
                     }
                     return false;
                 }
@@ -364,25 +382,26 @@ namespace CallRecording.ViewModels
 
         public void GetDiskInFo()
         {
-            // 读取磁盘占用相关信息
+            // 读取磁盘占用相关信息。
+            // 关键：录音目录可能包含成千上万个文件，递归统计必须在后台线程完成；
+            // 旧写法在 Dispatcher.Invoke 里调了两次 GetFolderSize，目录一大就会把 UI 卡住。
             Task.Run(() =>
             {
-                var path = ConfigurationHelper.GetSetting("OutputDirectory");
-                var DiskInfoIn = Utils.GetDiskInfoInMB(path);
+                string path = ConfigurationHelper.GetSetting("OutputDirectory");
+                var diskInfo = Utils.GetDiskInfoInMB(path);
+                long recordingFolderSize = Utils.GetFolderSize(path);
 
-                // 回到主线程更新 UI
                 Application.Current.Dispatcher.Invoke(() =>
                 {
-                    TotalSize = DiskInfoIn.总大小;
-                    AvailableFreeSpace = DiskInfoIn.可用空间;
-                    UsedSpace = DiskInfoIn.已用空间;
-                    IusedSpace = Utils.GetFolderSize(path);
+                    TotalSize = diskInfo.总大小;
+                    AvailableFreeSpace = diskInfo.可用空间;
+                    UsedSpace = diskInfo.已用空间;
+                    IusedSpace = recordingFolderSize;
 
-
-                    TotalSizeFM = Utils.FormatSize(DiskInfoIn.总大小);
-                    AvailableFreeSpaceFM = Utils.FormatSize(DiskInfoIn.可用空间);
-                    UsedSpaceFM = Utils.FormatSize(DiskInfoIn.已用空间);
-                    IusedSpaceFM = Utils.FormatSize(Utils.GetFolderSize(path));
+                    TotalSizeFM = Utils.FormatSize(diskInfo.总大小);
+                    AvailableFreeSpaceFM = Utils.FormatSize(diskInfo.可用空间);
+                    UsedSpaceFM = Utils.FormatSize(diskInfo.已用空间);
+                    IusedSpaceFM = Utils.FormatSize(recordingFolderSize);
                 });
             });
         }
