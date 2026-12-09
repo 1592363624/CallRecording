@@ -113,7 +113,7 @@
                         <TextBlock
                             Style="{StaticResource MetaText}"
                             FontSize="{StaticResource Font.Size.Micro}"
-                            Text="大部分控件悬浮 3 秒有提示" />
+                            Text="大部分控件鼠标停留一会儿会出提示" />
                         <TextBlock
                             Margin="0,3,0,0"
                             Style="{StaticResource MetaText}"
@@ -377,6 +377,36 @@
                                             Content="保留独立录音文件"
                                             Style="{StaticResource ToggleSwitch}"
                                             ToolTip="启用后，混音完成的独立录音文件（麦克风和扬声器）将不会被删除" />
+                                        <CheckBox
+                                            x:Name="AlternativeMic"
+                                            Width="240"
+                                            Margin="0,6,20,6"
+                                            Content="端点丢失时改用其他录音设备"
+                                            IsChecked="{Binding IsAlternativeMic, Mode=TwoWay}"
+                                            Style="{StaticResource ToggleSwitch}"
+                                            ToolTip="蓝牙多点耳机常见故障：手机通话结束后耳机那路麦克风端点没了，此时默认录制设备不可用。&#10;打开后，助手会改用电脑上其他还能用的麦克风继续录音（改完下一通即生效，不用重启）；关闭时只录对方声音。" />
+                                        <StackPanel
+                                            Margin="0,6,0,6"
+                                            Orientation="Horizontal">
+                                            <TextBlock
+                                                Margin="0,0,9,0"
+                                                VerticalAlignment="Center"
+                                                FontSize="{StaticResource Font.Size.Caption}"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                Text="优先录音设备" />
+                                            <ComboBox
+                                                x:Name="Cb_PreferredMic"
+                                                Width="220"
+                                                DisplayMemberPath="Display"
+                                                SelectionChanged="Cb_PreferredMic_OnSelectionChanged"
+                                                ToolTip="指定后每通电话优先使用这台录音设备。&#10;设备暂时不在线（例如被手机占用）时会自动回退到系统默认，不会因此不录音。&#10;修改下一通生效，无需重启。" />
+                                            <Button
+                                                x:Name="Btn_RefreshPreferredMic"
+                                                Margin="8,0,0,0"
+                                                Click="Btn_RefreshPreferredMic_Click"
+                                                Content="刷新"
+                                                ToolTip="重新扫描当前可用的录音设备（蓝牙耳机刚连回电脑时用一下）" />
+                                        </StackPanel>
                                         <StackPanel
                                             Width="220"
                                             Margin="0,6,0,6"
@@ -391,7 +421,6 @@
                                                 x:Name="cb_AudioFormats"
                                                 ItemsSource="{Binding AudioFormats}"
                                                 SelectedItem="{Binding SelectedFormat}"
-                                                SelectionChanged="Cb_AudioFormats_OnSelectionChanged"
                                                 ToolTip="★推荐★MP3格式文件小(不过录制音频效果也已经优化的其实还不错),WAV格式无损音频(文件大)">
                                                 <ComboBox.ItemTemplate>
                                                     <DataTemplate>
@@ -413,7 +442,7 @@
                                                 x:Name="Loglvl"
                                                 ItemsSource="{Binding AvailableLogLevels}"
                                                 SelectedItem="{Binding SelectedLogLevel, Mode=TwoWay}"
-                                                ToolTip="写日志默认是关闭状态,主要用于有问题的时候调试">
+                                                ToolTip="默认就是 Info：定位录音问题需要的行（端点变化、收尾释放、补扫结果、失败时的设备清单）都是按 Info 写进日志文件的，不用调高。&#10;Off 会把日志整个关掉，排查问题时千万别设成它。&#10;Debug 只是多写全量音频设备表这类诊断，而且会真的去枚举所有端点（实测约 3 秒），时序敏感的故障建议先按 Info 复现。">
                                                 <ComboBox.ItemTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding}" />
@@ -422,6 +451,10 @@
                                             </ComboBox>
                                         </StackPanel>
                                     </WrapPanel>
+                                    <TextBlock
+                                        Margin="0,8,0,0"
+                                        Style="{StaticResource MetaText}"
+                                        Text="优先录音设备：指定后每通电话优先使用它；设备暂时不在线（例如正被手机占用）时自动回退到系统默认。修改下一通生效，无需重启。" />
                                 </StackPanel>
                             </Border>
 
@@ -547,7 +580,7 @@
                                     x:Name="text_updateLog"
                                     Foreground="{StaticResource TextSecondaryBrush}"
                                     LineHeight="22"
-                                    Text="因为不强制显示更新公告了,就在这里预留个公告位置吧"
+                                    Text="这里显示 GitHub Release 的更新说明（切到 Legacy 模块时显示后端公告）。当前没有可显示的内容。"
                                     TextWrapping="Wrap" />
                             </ScrollViewer>
                         </Grid>

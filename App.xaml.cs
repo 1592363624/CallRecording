@@ -82,7 +82,12 @@ public partial class App : Application
         //禁止重复运行
         if (Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName).Length > 1)
         {
-            NotificationService.ShowNotification("程序已启动", "请勿重复启动");
+            // 主窗口右上角 ✕ 只是藏进托盘，进程一直在跑；用户点 ✕ 再双击图标时，
+            // 真正在录的还是那个老进程。提示必须说清楚怎么退，否则"重启软件"这个动作本身是无效的。
+            NotificationService.ShowNotification(
+                "通话录音助手已在运行",
+                "右上角 ✕ 只是隐藏到托盘，录音的还是原来那个进程。要真正重启请先在托盘图标上右键「退出」；" +
+                "本次启动已自动关闭。");
             Environment.Exit(0);
         }
 

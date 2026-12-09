@@ -425,6 +425,22 @@ exit
         /// </summary>
         public static void InitAppsettings()
         {
+            // 新增键统一用这个幂等助手补齐：老用户的 appsettings.json 里没有这些键，
+            // 不补的话它们只会在第一次读取时被写成 "NULL"，用户按日志提示去调参时找不到键名。
+            void EnsureDefault(string key, string defaultValue)
+            {
+                try
+                {
+                    if (ConfigurationHelper.GetSetting(key) == "NULL")
+                        ConfigurationHelper.SetSetting(key, defaultValue);
+                }
+                catch
+                {
+                    // 配置只读/被占用时不能让"补默认值"把启动流程带崩：
+                    // 各读取方都有代码内默认值，缺键不影响录音。
+                }
+            }
+
             if (ConfigurationHelper.GetSetting("OutputDirectory") == "NULL")
             {
                 ConfigurationHelper.SetSetting("OutputDirectory", "Recordings/");
@@ -497,9 +513,45 @@ exit
                 ConfigurationHelper.SetSetting("蓝牙端点切换等待毫秒", "1200");
             }
 
+            // 录音启动/端点重建/收尾策略（3.9.40 新增）
+            EnsureDefault("通话窗口出现后延迟毫秒", "1200");
+            EnsureDefault("录音设备等待毫秒", "2500");
+            EnsureDefault("录音设备轮询毫秒", "300");
+            EnsureDefault("端点重建后自动重连", "True");
+            EnsureDefault("端点重建重连延迟毫秒", "900");
+            EnsureDefault("端点重建重连次数上限", "5");
+            EnsureDefault("端点缺失重连间隔毫秒", "8000");
+            EnsureDefault("端点丢失时改用其他录音设备", "False");
+            EnsureDefault("记录音频设备变化日志", "True");
+            EnsureDefault("LogLevel", "Info");
+            EnsureDefault("单路释放超时毫秒", "3000");
+            EnsureDefault("收尾释放总预算毫秒", "8000");
+            EnsureDefault("上一通收尾等待毫秒", "2500");
+            EnsureDefault("无数据检查延迟毫秒", "5000");
+
+            // 看门狗/诊断节流等行为参数（3.9.40 新增，全部可在配置里调整）
+            EnsureDefault("通话看门狗间隔毫秒", "2000");
+            EnsureDefault("通话看门狗判定次数", "2");
+            EnsureDefault("停止看门狗超时毫秒", "5000");
+            EnsureDefault("端点占用提示冷却毫秒", "30000");
+            EnsureDefault("混音失败重试延迟毫秒", "600");
+            EnsureDefault("麦克风开录尝试次数", "4");
+            EnsureDefault("设备取证最小间隔毫秒", "30000");
+            EnsureDefault("启动宽限最小毫秒", "3000");
+            EnsureDefault("窗口事件防抖毫秒", "2000");
+            EnsureDefault("写入线程退场等待毫秒", "5000");
+            EnsureDefault("残留写入线程等待毫秒", "2000");
+
             if (ConfigurationHelper.GetSetting("音频格式") == "NULL")
             {
                 ConfigurationHelper.SetSetting("音频格式", "MP3");
+            }
+
+            // 优先录音设备：空 = 自动跟随系统默认。保存物理设备名而不是端点 ID，
+            // 因为蓝牙耳机回切后端点 ID 每次都会变。
+            if (ConfigurationHelper.GetSetting("优先录音设备") == "NULL")
+            {
+                ConfigurationHelper.SetSetting("优先录音设备", "");
             }
 
             if (ConfigurationHelper.GetSetting("启动软件次数") == "NULL")

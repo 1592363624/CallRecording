@@ -53,11 +53,31 @@ namespace CallRecording.ViewModels
 
             // 设置录音文件夹路径
             recordingsFolder = ConfigurationHelper.GetSetting("OutputDirectory");
+            if (string.IsNullOrWhiteSpace(recordingsFolder) || recordingsFolder == "NULL")
+            {
+                recordingsFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Recordings");
+            }
 
-            // 确保文件夹存在
+            // 确保文件夹存在。配置目录暂时不可用（U盘/网络盘离线、权限）时本页回退到程序目录，
+            // 与 RecordingService.LoadSettings 的实际落盘位置保持一致；绝不改写用户配置。
             if (!Directory.Exists(recordingsFolder))
             {
-                Directory.CreateDirectory(recordingsFolder);
+                try
+                {
+                    Directory.CreateDirectory(recordingsFolder);
+                }
+                catch
+                {
+                    recordingsFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Recordings");
+                    try
+                    {
+                        Directory.CreateDirectory(recordingsFolder);
+                    }
+                    catch
+                    {
+                        // 连程序目录都建不出来时让后续扫描返回空列表，不能因此让整个页面加载失败
+                    }
+                }
             }
 
             // 初始化命令

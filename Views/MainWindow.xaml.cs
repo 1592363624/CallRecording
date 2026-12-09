@@ -89,6 +89,9 @@ public partial class MainWindow
             }
             Cb_UpdateModule.SelectedIndex =
                 string.Equals(module, "Legacy", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+
+            // 初始化「优先录音设备」下拉；之后每次切到系统配置页或点“刷新”都会重新扫描
+            RefreshPreferredMicOptions();
         };
         // 订阅通知按钮事件
         ToastNotificationManagerCompat.OnActivated += toastArgs =>
@@ -658,9 +661,166 @@ public partial class MainWindow
         }
     }
 
-    private void Cb_AudioFormats_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    // 音频格式的持久化由 MainViewModel.OnSelectedFormatChanged → RecordingService.SelectedFormat 统一处理。
+    // 这里以前还有一个 SelectionChanged 直接写配置的处理器：用户在"正在录音"提示里点取消时，
+    // 它仍会把取消掉的值写进 appsettings.json，导致界面/配置/实际三边不一致，故删除。
+
+    /// <summary>"优先录音设备"下拉的一项：Value 存入配置，Display 显示给用户。</summary>
+    private sealed class PreferredMicOption
     {
-        ConfigurationHelper.SetSetting("音频格式", cb_AudioFormats.SelectedItem.ToString());
+        public string Value { get; init; } = "";
+        public string Display { get; init; } = "";
+    }
+
+    /// <summary>初始化/刷新下拉列表期间不把选择写回配置，否则一次刷新就会把已保存的离线设备改成"自动"</summary>
+    private bool _preferredMicLoading;
+    private bool _preferredMicLoaded;
+
+    /// <summary>连续刷新时只让最后一次扫描结果落地（扫描在后台跑，可能乱序返回）</summary>
+    private int _preferredMicRefreshVersion;
+
+    /// <summary>配置值里"物理设备名"和"端点显示名"的分隔符，必须与 Recorder.PreferredDeviceSeparator 一致</summary>
+    private const string PreferredMicSeparator = "||";
+
+    /// <summary>
+    /// 重新扫描当前可用的录音设备并填入下拉框。
+    /// 每次刷新都重新枚举：蓝牙耳机回切后端点 ID 和显示名都会变，缓存一份列表会选不到设备。
+    /// 枚举会激活每个端点的 IAudioClient，端点状态差时要几百毫秒，绝不能放在 UI 线程上做。
+    /// </summary>
+    private void RefreshPreferredMicOptions()
+    {
+        if (Cb_PreferredMic is null) return;
+
+        string saved = ConfigurationHelper.GetSetting("优先录音设备");
+        if (string.IsNullOrWhiteSpace(saved) || saved == "NULL") saved = "";
+
+        int version = ++_preferredMicRefreshVersion;
+        Cb_PreferredMic.IsEnabled = false;
+
+        _ = Task.Run(() =>
+        {
+            List<AudioEndpointInfo> endpoints;
+            try
+            {
+                endpoints = AudioDeviceScanner.ActiveCaptureEndpoints();
+            }
+            catch (Exception ex)
+            {
+                logger.Warn(ex, "枚举录音设备失败(优先录音设备列表)");
+                endpoints = new List<AudioEndpointInfo>();
+            }
+
+            Application.Current?.Dispatcher?.InvokeAsync(() =>
+            {
+                if (version != _preferredMicRefreshVersion) return;
+                ApplyPreferredMicOptions(saved, endpoints);
+            });
+        });
+    }
+
+    /// <summary>把后台扫描结果填进下拉框（UI 线程）</summary>
+    private void ApplyPreferredMicOptions(string saved, List<AudioEndpointInfo> endpoints)
+    {
+        if (Cb_PreferredMic is null) return;
+
+        var options = new List<PreferredMicOption>
+        {
+            new() { Value = "", Display = "自动（跟随系统默认）" }
+        };
+
+        try
+        {
+            foreach (var info in endpoints)
+            {
+                // 存"设备名||端点名"：同一物理设备上的麦克风/立体声混音/线路输入靠端点名区分；
+                // 蓝牙回切后端点名变了，Recorder 会退回按设备名找回重建后的新端点。
+                string device = string.IsNullOrWhiteSpace(info.DeviceName) ? info.FriendlyName : info.DeviceName;
+                string name = string.IsNullOrWhiteSpace(info.FriendlyName) ? device : info.FriendlyName;
+                if (string.IsNullOrWhiteSpace(device) && string.IsNullOrWhiteSpace(name)) continue;
+
+                string value = device + PreferredMicSeparator + name;
+                if (options.Any(o => string.Equals(o.Value, value, StringComparison.OrdinalIgnoreCase))) continue;
+
+                string display = name + (info.IsBluetooth ? " [蓝牙]" : "");
+                // 不同物理设备也可能报到同一个端点名：重名时带上设备名，避免用户分不清选哪个
+                if (options.Any(o => string.Equals(o.Display, display, StringComparison.Ordinal)))
+                    display += $"（{device}）";
+                options.Add(new PreferredMicOption { Value = value, Display = display });
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warn(ex, "枚举录音设备失败(优先录音设备列表)");
+        }
+
+        if (saved.Length > 0 && !options.Any(o => OptionMatchesSaved(o.Value, saved)))
+        {
+            // 已保存的设备当前不在线：保留一项，不能因为刷新一次就把用户的选择悄悄清掉
+            options.Add(new PreferredMicOption
+            {
+                Value = saved,
+                Display = saved.Replace(PreferredMicSeparator, " / ") + "（当前未连接）"
+            });
+        }
+
+        _preferredMicLoading = true;
+        try
+        {
+            Cb_PreferredMic.ItemsSource = options;
+            Cb_PreferredMic.SelectedItem =
+                options.FirstOrDefault(o => string.Equals(o.Value, saved, StringComparison.OrdinalIgnoreCase))
+                ?? options.FirstOrDefault(o => OptionMatchesSaved(o.Value, saved))
+                ?? options[0];
+        }
+        finally
+        {
+            _preferredMicLoading = false;
+            Cb_PreferredMic.IsEnabled = true;
+        }
+
+        _preferredMicLoaded = true;
+    }
+
+    /// <summary>
+    /// 保存值是否命中某个下拉项。兼容老配置（只存物理设备名或端点显示名）
+    /// 与删除设备后仍保留的旧选中项。
+    /// </summary>
+    private static bool OptionMatchesSaved(string optionValue, string saved)
+    {
+        if (string.IsNullOrEmpty(saved)) return false;
+        if (string.Equals(optionValue, saved, StringComparison.OrdinalIgnoreCase)) return true;
+
+        int index = optionValue.IndexOf(PreferredMicSeparator, StringComparison.Ordinal);
+        if (index <= 0) return false;
+
+        return string.Equals(optionValue.Substring(0, index), saved, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(optionValue.Substring(index + PreferredMicSeparator.Length), saved,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void Cb_PreferredMic_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_preferredMicLoaded || _preferredMicLoading) return;
+        if (Cb_PreferredMic.SelectedItem is not PreferredMicOption option) return;
+
+        try
+        {
+            ConfigurationHelper.SetSetting("优先录音设备", option.Value);
+            string message = option.Value.Length == 0
+                ? "优先录音设备已改为自动（跟随系统默认）"
+                : $"已指定优先录音设备: {option.Value.Replace(PreferredMicSeparator, " / ")}（下一通电话生效）";
+            MainViewModel.Log?.LogMessage(message, "设置");
+            logger.Info("[设置] " + message);
+        }
+        catch (Exception ex)
+        {
+            logger.Warn(ex, "保存优先录音设备失败");
+        }
+    }
+
+    private void Btn_RefreshPreferredMic_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshPreferredMicOptions();
     }
 
     // 更新模块切换：选择项 0=GitHub（新模块），1=Legacy（旧模块）

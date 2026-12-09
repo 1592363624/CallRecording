@@ -22,6 +22,14 @@ public partial class MainWindow
         // XAML 解析阶段 SelectedIndex="0" 就会触发一次，那时后面的元素还没建出来
         if (AudioManagerHost is null || Nav is null) return;
         if (Nav.SelectedItem is not ListBoxItem item) return;
+
+        // 每次进入系统配置页都重新扫描录音设备：蓝牙耳机可能在软件运行期间才连回来
+        if (item.Tag as string == "Config")
+        {
+            RefreshPreferredMicOptions();
+            return;
+        }
+
         if (item.Tag as string != "Files") return;
         if (_audioManagerLoaded) return;
 
